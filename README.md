@@ -748,8 +748,10 @@ Phasm stands on other people's work. Thank you to:
 - **The VideoLAN [dav1d](https://code.videolan.org/videolan/dav1d) team**, whose AV1 decoder is used for the experimental video feature.
 - **Xiph.Org and the [rav1e](https://github.com/xiph/rav1e) contributors**, whose AV1 encoder is used for the experimental video feature.
 - **Cisco's [OpenH264](https://github.com/cisco/openh264)**, the H.264 codec used for the experimental video feature.
+- **The Alliance for Open Media's [libaom](https://aomedia.googlesource.com/aom)**, the AV1 encoder that shrinks photo attachments.
+- **Dan Wheeler and Dropbox** for [zxcvbn](https://github.com/dropbox/zxcvbn), the password strength estimator the passphrase meter is modelled on, and its frequency lists; the **Electronic Frontier Foundation** for the [short word list](https://www.eff.org/dice) behind the passphrase generator; the **Wikipedia contributors** and the **Tatoeba contributors**, whose articles and everyday sentences the meter's word frequencies are counted from; and **Unicode** for the Unihan readings and character data.
 
-Their copyright notices and license texts are in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES); the apps link to the same list at [phasm.app/licenses](https://phasm.app/licenses).
+Their copyright notices and license texts are in [THIRD_PARTY_LICENSES](THIRD_PARTY_LICENSES) (the meter's data: GROUP 13 and [src/passphrase/data/README.md](src/passphrase/data/README.md)); the apps link to the same list at [phasm.app/licenses](https://phasm.app/licenses).
 
 ## License
 

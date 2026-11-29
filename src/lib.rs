@@ -31,6 +31,7 @@ pub mod codec;
 pub mod det_math;
 pub mod stego;
 pub mod photo;
+pub mod passphrase;
 
 // Backward-compatible re-exports: `phasm_core::jpeg::*` still works
 pub use codec::jpeg as jpeg;
@@ -51,6 +52,7 @@ pub use stego::{validate_encode_dimensions, MAX_DIMENSION, MAX_PIXELS, MIN_ENCOD
 pub use stego::{armor_cover_dimensions, ArmorCoverDims, ArmorCoverPreset, ARMOR_COVER_STEP};
 pub use stego::{PayloadData, FileEntry, compressed_payload_size, safe_filename};
 pub use stego::progress;
+pub use passphrase::{passphrase_meter_warm_up, passphrase_strength, PassphraseStrength, STRENGTH_LEVEL_BITS};
 pub use stego::memory;
 pub use stego::{set_spill_dir, spill_dir};
 pub use stego::{

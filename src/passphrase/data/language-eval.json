@@ -1,0 +1,266 @@
+{
+ "words_es": {
+  "app_translations_coverage": {
+   "wikipedia_10k": 0.781,
+   "with_everyday": 0.817
+  },
+  "wikipedia_tokens": 67506485,
+  "tatoeba_tokens": 2803608,
+  "held_out_wikipedia_coverage": {
+   "wikipedia_10k": 0.844,
+   "with_everyday": 0.85
+  },
+  "held_out_tatoeba_coverage": {
+   "wikipedia_10k": 0.791,
+   "with_everyday": 0.911
+  }
+ },
+ "words_de": {
+  "app_translations_coverage": {
+   "wikipedia_10k": 0.701,
+   "with_everyday": 0.752
+  },
+  "wikipedia_tokens": 73604901,
+  "tatoeba_tokens": 5952178,
+  "held_out_wikipedia_coverage": {
+   "wikipedia_10k": 0.739,
+   "with_everyday": 0.745
+  },
+  "held_out_tatoeba_coverage": {
+   "wikipedia_10k": 0.789,
+   "with_everyday": 0.902
+  }
+ },
+ "words_it": {
+  "app_translations_coverage": {
+   "wikipedia_10k": 0.756,
+   "with_everyday": 0.788
+  },
+  "wikipedia_tokens": 44629282,
+  "tatoeba_tokens": 5013005,
+  "held_out_wikipedia_coverage": {
+   "wikipedia_10k": 0.809,
+   "with_everyday": 0.816
+  },
+  "held_out_tatoeba_coverage": {
+   "wikipedia_10k": 0.763,
+   "with_everyday": 0.93
+  }
+ },
+ "words_pt": {
+  "app_translations_coverage": {
+   "wikipedia_10k": 0.765,
+   "with_everyday": 0.8
+  },
+  "wikipedia_tokens": 39655332,
+  "tatoeba_tokens": 2804939,
+  "held_out_wikipedia_coverage": {
+   "wikipedia_10k": 0.837,
+   "with_everyday": 0.843
+  },
+  "held_out_tatoeba_coverage": {
+   "wikipedia_10k": 0.804,
+   "with_everyday": 0.92
+  }
+ },
+ "words_fr": {
+  "app_translations_coverage": {
+   "wikipedia_10k": 0.809,
+   "with_everyday": 0.839
+  },
+  "wikipedia_tokens": 69364092,
+  "tatoeba_tokens": 4712684,
+  "held_out_wikipedia_coverage": {
+   "wikipedia_10k": 0.844,
+   "with_everyday": 0.85
+  },
+  "held_out_tatoeba_coverage": {
+   "wikipedia_10k": 0.785,
+   "with_everyday": 0.926
+  }
+ },
+ "words_ru": {
+  "app_translations_coverage": {
+   "wikipedia_10k": 0.608,
+   "with_everyday": 0.674
+  },
+  "wikipedia_tokens": 37354787,
+  "tatoeba_tokens": 5771992,
+  "held_out_wikipedia_coverage": {
+   "wikipedia_10k": 0.644,
+   "with_everyday": 0.656
+  },
+  "held_out_tatoeba_coverage": {
+   "wikipedia_10k": 0.669,
+   "with_everyday": 0.855
+  }
+ },
+ "words_uk": {
+  "app_translations_coverage": {
+   "wikipedia_10k": 0.599,
+   "with_everyday": 0.664
+  },
+  "wikipedia_tokens": 19727006,
+  "tatoeba_tokens": 752074,
+  "held_out_wikipedia_coverage": {
+   "wikipedia_10k": 0.665,
+   "with_everyday": 0.675
+  },
+  "held_out_tatoeba_coverage": {
+   "wikipedia_10k": 0.633,
+   "with_everyday": 0.882
+  }
+ },
+ "words_ar": {
+  "app_translations_coverage": {
+   "wikipedia_10k": 0.679,
+   "with_everyday": 0.738
+  },
+  "wikipedia_tokens": 28364064,
+  "tatoeba_tokens": 274789,
+  "held_out_wikipedia_coverage": {
+   "wikipedia_10k": 0.745,
+   "with_everyday": 0.755
+  },
+  "held_out_tatoeba_coverage": {
+   "wikipedia_10k": 0.648,
+   "with_everyday": 0.834
+  }
+ },
+ "letters_latin": {
+  "training_words": 370984,
+  "cutoff": [
+   4.4,
+   2.0
+  ],
+  "by_length": {
+   "4": {
+    "held_out_words_pass": 0.282,
+    "random_pass": 0.027
+   },
+   "6": {
+    "held_out_words_pass": 0.709,
+    "random_pass": 0.01
+   },
+   "8": {
+    "held_out_words_pass": 0.844,
+    "random_pass": 0.0035
+   },
+   "10": {
+    "held_out_words_pass": 0.894,
+    "random_pass": 0.0013
+   }
+  }
+ },
+ "letters_cyrillic": {
+  "training_words": 135460,
+  "cutoff": [
+   5.1,
+   2.0
+  ],
+  "by_length": {
+   "4": {
+    "held_out_words_pass": 0.605,
+    "random_pass": 0.0316
+   },
+   "6": {
+    "held_out_words_pass": 0.873,
+    "random_pass": 0.01
+   },
+   "8": {
+    "held_out_words_pass": 0.961,
+    "random_pass": 0.0039
+   },
+   "10": {
+    "held_out_words_pass": 0.991,
+    "random_pass": 0.002
+   }
+  }
+ },
+ "letters_arabic": {
+  "training_words": 65245,
+  "cutoff": [
+   4.54,
+   2.0
+  ],
+  "by_length": {
+   "4": {
+    "held_out_words_pass": 0.309,
+    "random_pass": 0.0278
+   },
+   "6": {
+    "held_out_words_pass": 0.722,
+    "random_pass": 0.0094
+   },
+   "8": {
+    "held_out_words_pass": 0.941,
+    "random_pass": 0.0034
+   },
+   "10": {
+    "held_out_words_pass": 0.964,
+    "random_pass": 0.0014
+   }
+  }
+ },
+ "han": {
+  "chars": 6000,
+  "pairs_kept": 30000,
+  "mix_tatoeba_share": 0.5,
+  "uniform_bits_per_char": 12.55,
+  "pairs_sweep_bits_per_char": {
+   "30000": {
+    "held_out_wikipedia": 8.55,
+    "held_out_tatoeba": 7.171
+   },
+   "20000": {
+    "held_out_wikipedia": 8.751,
+    "held_out_tatoeba": 7.327
+   },
+   "15000": {
+    "held_out_wikipedia": 8.908,
+    "held_out_tatoeba": 7.459
+   },
+   "10000": {
+    "held_out_wikipedia": 9.129,
+    "held_out_tatoeba": 7.656
+   },
+   "5000": {
+    "held_out_wikipedia": 9.517,
+    "held_out_tatoeba": 8.03
+   }
+  },
+  "wikipedia_only_model": {
+   "held_out_wikipedia": 8.15,
+   "held_out_tatoeba": 9.098
+  }
+ },
+ "pinyin": {
+  "syllables": 411,
+  "pairs_kept": 20000,
+  "uniform_bits_per_syllable": 8.68,
+  "pairs_sweep_bits_per_syllable": {
+   "20000": {
+    "held_out_wikipedia": 7.107,
+    "held_out_tatoeba": 6.449
+   },
+   "10000": {
+    "held_out_wikipedia": 7.239,
+    "held_out_tatoeba": 6.549
+   },
+   "5000": {
+    "held_out_wikipedia": 7.434,
+    "held_out_tatoeba": 6.71
+   },
+   "3000": {
+    "held_out_wikipedia": 7.587,
+    "held_out_tatoeba": 6.854
+   }
+  }
+ },
+ "blob": {
+  "dictionary_words": 108638,
+  "raw_bytes": 816946,
+  "brotli_bytes": 410106,
+  "brotli_tool": "brotli 1.2.0"
+ }
+}

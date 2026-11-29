@@ -1,4 +1,7 @@
-Last updated: 2026-11-08.
+Last updated: 2026-11-29.
+
+(Updated 2026-11-29: the crates newer RustCrypto and jni releases pull in,
+added to GROUP 1; GROUP 13, the passphrase meter's word lists and data.)
 
 (Updated 2026-11-08: GROUP 12, libaom, for photo attachments.)
 
@@ -51,7 +54,7 @@ the choices are summarized.
 ===============================================================================
 GROUP 1 — MIT OR Apache-2.0 (used under the MIT license)
 
-The following 148 crates are dual-licensed MIT OR Apache-2.0 (or
+The following 158 crates are dual-licensed MIT OR Apache-2.0 (or
 equivalent variants like "Apache-2.0 OR MIT", "MIT/Apache-2.0", or
 MIT-only). Used here under the MIT license. See
 https://opensource.org/licenses/MIT for the canonical MIT text.
@@ -60,24 +63,25 @@ aead, aes, aes-gcm-siv, aligned, aligned-vec, anstream, anstyle,
 anstyle-parse, anstyle-query, anstyle-wincon, anyhow,
 arg_enum_proc_macro, argon2, arrayvec, as-slice, autocfg,
 av-scenechange, base64ct, bitflags, bitstream-io, blake2,
-block-buffer, built, bumpalo, bytes, cc, cesu8, cfg-if, cipher, clap,
-clap_builder, clap_derive, clap_lex, color_quant, colorchoice,
-combine, console, cpufeatures, crc32fast, crossbeam-deque,
-crossbeam-epoch, crossbeam-utils, crunchy, crypto-common, ctr, digest,
-either, encode_unicode, equator, equator-macro, fax, fax_derive,
-fdeflate, find-msvc-tools, flate2, futures-core, futures-task,
-futures-util, generic-array, getrandom, gif, half, heck, hmac, image,
-image-webp, indicatif, inout, is_terminal_polyfill, itertools, jni,
-jni-sys, jni-sys-macros, jobserver, js-sys, libc, log, maybe-rayon,
-memmap2, nasm-rs, new_debug_unreachable, no_std_io2, nom,
-noop_proc_macro, num-bigint, num-complex, num-derive, num-integer,
-num-rational, num-traits, number_prefix, once_cell,
-once_cell_polyfill, opaque-debug, password-hash, pastey,
-pin-project-lite, png, polyval, portable-atomic, ppv-lite86,
-proc-macro2, profiling, profiling-procmacros, quick-error, quote,
-radsort, rand, rand_chacha, rand_core, rayon, rayon-core, rustversion,
-sha2, shlex, simd-adler32, simd_helpers, slab, stable_deref_trait,
-strsim, syn, thiserror, thiserror-impl, tiff, typenum, unicode-width,
+block-buffer, built, bumpalo, bytes, cc, cesu8, cfg-if, chacha20,
+cipher, clap, clap_builder, clap_derive, clap_lex, cmov, color_quant,
+colorchoice, combine, console, const-oid, cpubits, cpufeatures,
+crc32fast, crossbeam-deque, crossbeam-epoch, crossbeam-utils, crunchy,
+crypto-common, ctr, ctutils, digest, either, encode_unicode, equator,
+equator-macro, fax, fax_derive, fdeflate, find-msvc-tools, flate2,
+futures-core, futures-task, futures-util, generic-array, getrandom,
+gif, half, heck, hmac, hybrid-array, image, image-webp, indicatif,
+inout, is_terminal_polyfill, itertools, jni, jni-macros, jni-sys,
+jni-sys-macros, jobserver, js-sys, libc, log, maybe-rayon, memmap2,
+nasm-rs, new_debug_unreachable, no_std_io2, nom, noop_proc_macro,
+num-bigint, num-complex, num-derive, num-integer, num-rational,
+num-traits, number_prefix, once_cell, once_cell_polyfill,
+opaque-debug, password-hash, pastey, phc, pin-project-lite, png,
+polyval, portable-atomic, ppv-lite86, proc-macro2, profiling,
+profiling-procmacros, quick-error, quote, radsort, rand, rand_chacha,
+rand_core, rayon, rayon-core, rustversion, sha2, shlex, simd-adler32,
+simd_cesu8, simd_helpers, simdutf8, slab, stable_deref_trait, strsim,
+syn, thiserror, thiserror-impl, tiff, typenum, unicode-width,
 universal-hash, utf8parse, version_check, wasm-bindgen,
 wasm-bindgen-macro, wasm-bindgen-macro-support, wasm-bindgen-shared,
 web-time, weezl, windows-link, windows-sys, windows-targets,
@@ -700,3 +704,78 @@ libaom `third_party/vector/LICENSE`, verbatim:
     IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
     CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+===============================================================================
+GROUP 13 — Passphrase meter data (core/src/passphrase/data/, compiled in)
+
+The passphrase strength meter (`passphrase_strength`) embeds word lists and
+statistics. Their sources, licences and the scripts that build them are
+listed in core/src/passphrase/data/README.md. Only words with their
+frequency rank and letter statistics are kept, never source text.
+
+zxcvbn frequency lists (passwords, English Wikipedia words, US census names)
+https://github.com/dropbox/zxcvbn
+License: MIT (text in GROUP 1 / core/src/passphrase/data/LICENSE-zxcvbn.txt)
+Copyright (c) 2012-2016 Dan Wheeler and Dropbox, Inc.
+
+EFF Short Wordlist #1 (the apps' passphrase generator list, 1,294 of its
+1,296 words)
+https://www.eff.org/deeplinks/2016/07/new-wordlists-random-passphrases
+License: CC BY 3.0 US (https://creativecommons.org/licenses/by/3.0/us/)
+By the Electronic Frontier Foundation.
+
+Word and character frequencies counted from Wikipedia (es, de, it, pt, fr,
+ru, uk, ar, zh; the first articles file of each language)
+https://dumps.wikimedia.org
+Article text: Wikipedia contributors, CC BY-SA 4.0
+(https://creativecommons.org/licenses/by-sa/4.0/). Only counts are kept.
+
+Word and character frequencies counted from Tatoeba sentences (es, de, it,
+pt, fr, ru, uk, ar, zh; everyday words for the meter)
+https://tatoeba.org (per-language sentence exports)
+Sentences: Tatoeba contributors, CC BY 2.0 FR
+(https://creativecommons.org/licenses/by/2.0/fr/). Only word counts are kept.
+
+Unicode Han Database (Unihan kMandarin readings, for the pinyin model) and
+Unicode Character Database decompositions (accented Latin letters)
+https://www.unicode.org/Public/UCD/latest/ucd/
+License: Unicode License v3 (also core/src/passphrase/data/LICENSE-unicode.txt):
+
+    UNICODE LICENSE V3
+
+    COPYRIGHT AND PERMISSION NOTICE
+
+    Copyright © 1991-2026 Unicode, Inc.
+
+    NOTICE TO USER: Carefully read the following legal agreement. BY
+    DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+    SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+    TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+    DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of data files and any associated documentation (the "Data Files") or
+    software and any associated documentation (the "Software") to deal in the
+    Data Files or Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, and/or sell
+    copies of the Data Files or Software, and to permit persons to whom the
+    Data Files or Software are furnished to do so, provided that either (a)
+    this copyright and permission notice appear with all copies of the Data
+    Files or Software, or (b) this copyright and permission notice appear in
+    associated Documentation.
+
+    THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+    KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+    THIRD PARTY RIGHTS.
+
+    IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+    BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+    OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+    WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+    ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+    FILES OR SOFTWARE.
+
+    Except as contained in this notice, the name of a copyright holder shall
+    not be used in advertising or otherwise to promote the sale, use or other
+    dealings in these Data Files or Software without prior written
+    authorization of the copyright holder.

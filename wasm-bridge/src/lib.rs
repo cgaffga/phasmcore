@@ -150,6 +150,24 @@ pub fn ghost_encode_peak_bytes(width: u32, height: u32, si: bool, shadow_count: 
     phasm_core::ghost_encode_peak_bytes(width, height, si, shadows, payload)
 }
 
+/// The passphrase meter's verdict (`phasm_core::passphrase_strength`) as
+/// `[level, bits]`: level 0 weak, 1 fair, 2 strong, 3 very strong; bits =
+/// log2 of the estimated guesses. iOS `phasm_passphrase_strength`, Android
+/// `NativeBridge.passphraseStrength`.
+#[wasm_bindgen]
+pub fn passphrase_strength(passphrase: &str) -> Vec<f64> {
+    let s = phasm_core::passphrase_strength(passphrase);
+    vec![s.level as f64, s.bits]
+}
+
+/// Unpack the passphrase meter's data ahead of the first keystroke
+/// (`phasm_core::passphrase_meter_warm_up`). iOS
+/// `phasm_passphrase_meter_warm_up`, Android `NativeBridge.passphraseMeterWarmUp`.
+#[wasm_bindgen]
+pub fn passphrase_meter_warm_up() {
+    phasm_core::passphrase_meter_warm_up();
+}
+
 fn check_domain() -> Result<(), JsError> {
     let hostname = js_sys::eval("globalThis.location?.hostname || ''")
         .unwrap_or(JsValue::from_str(""))
