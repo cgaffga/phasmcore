@@ -1,7 +1,7 @@
 """Prepare ALASKA-2 cover + J-UNIWARD@0.20 stego pairs at QF75.
 
 E16 pipeline support. ALASKA-2 raw covers (data/alaska2/cover/*.jpg) have mixed
-quality factors (QF~95/85). Re-encode the Y channel at QF75 to match the §6.2
+quality factors (IJG QF 75 / 90 / 95, about a third each; checked 2026-12-11). Re-encode the Y channel at QF75 to match the §6.2
 BOSSbase QF75 protocol, then generate J-UNIWARD@0.20 stegos via conseal using
 the same fix-off-by-one implementation as E9 (deterministic per-cover seeding).
 

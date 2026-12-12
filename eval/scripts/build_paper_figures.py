@@ -1,541 +1,705 @@
-"""Build the paper-ready figures from already-completed experiment data.
+#!/usr/bin/env python3
+"""build_paper_figures.py: the data figures of paper v3.1, from result files only.
 
-Produces (in OUT — see resolution below):
-  - fig_phase4_ceiling.pdf        : §6.4 deniability ceiling — 9 attacks, bar chart
-  - fig_cost_pool_sensitivity.pdf : §6.4 cost-pool sensitivity sweep (E5)
-  - fig_capacity_sweep.pdf        : §6.5 capacity (Ghost vs Shadow, 3 buckets)
-  - fig_eval_singlemsg_pe.pdf     : §6.2 PE-vs-payload headline
-  - fig_eval_shadowN_pe.pdf       : §6.3 shadow-N PE curve (E10)
-  - fig_bit_exact_table.md        : §6.6 reproducibility table (Markdown -> LaTeX)
+Every figure reads the result files the approved claims sheet names for it
+(`marketing/research/paper-v3.1-claims.md`, "Figures"); no data value is written here. Output goes
+to the paper's generated/ folder (paper_sources.out_dir(): $PHASM_PAPER_GENERATED, else
+marketing/research/paper/generated/), one vector PDF plus one alt-text file per figure:
 
-OUT resolution (first match wins):
-  1. $PHASM_FIGURES_OUT if set in environment
-  2. <repo>/marketing/research/figures/ if the marketing repo is present
-     alongside eval/ (dev workflow inside the monorepo)
-  3. <eval>/figures/ (reviewer workflow inside phasmcore where marketing/
-     is not cloned)
+  fig_f3_detectability.pdf  F3  AUC vs payload per detector family, Phasm vs J-UNIWARD (vs UERD),
+                                policy bands marked (figure*, 4 panels since W3). VI-M1-01 ... -18.
+                                rj/{hist10k,4e10k}_*, rj/{dctr,gfr}10k_sim_* (Phasm) and
+                                dr/{dctr,gfr}10k_sim_* (comparison arms), rj/dctrgfr10k_{sim_p0200,
+                                rule_*,m7_p2000,sim_p4000} + dr/dctrgfr10k_sim_p2000, rj/sca10k_*
+                                (Phasm) + dr/sca10k_* (arms), srnet/srnet_stats.json, jin/jin_stats.json
+  fig_f4_coding_loss.pdf    F4  coder distortion / bound vs payload, inset: constraint height h
+                                (VI-CL-01, VI-M7-07). rj/coder_eff_10k.json, rj/m7_hsweep.json
+  fig_f5_side_information.pdf F5 exact side information vs plain, AUC vs payload, QF75 | QF92
+                                (VI-M2-01 ... -05). dr/m2_si75_*, rj/m2qf_si92_*
+  fig_f6_count.pdf          F6  coercer AUC vs shadow size per attacker (VI-M4-02 ... -19).
+                                rj/m4_*_ref{0,1}, rj/m4_quant.json, srnet/srnet_m3m4_tail_stats.json,
+                                rj/m4_whitebox_auc.json, the JIN count runs (jin/jin_stats.json)
+  fig_f7_roc.pdf            F7  ROC at 0.05 and 0.20, matched SRNet, three seeds (VI-M1-22, optional;
+                                skipped when the logits are not reachable). srnet scores/<job>/test_logits.json
+  fig_f8_capacity.pdf       F8  capacity bands vs image size on phone photos (VI-M6-11).
+                                campaign/f8/capacity.tsv with the claims-sheet exclusion of the 17
+                                guard-flagged PNG rows at 12 MP (P-08)
+  fig_f9_photo_auc.pdf      F9  photo-level and tile-level AUC per band, both arms (VI-M6-02/-03/-05).
+                                rj/m6_stats.json
+  fig_*.alt.txt             alt text per figure (for \\includegraphics[alt={...}])
+  pending_figures.txt       what is still pending and why
 
-Run:
-  cd ~/Development/phasm/eval
-  .venv/bin/python scripts/build_paper_figures.py
+F1 / F2 are TikZ, drawn by hand (not here). Numbers marked PENDING-* in the sheet are drawn only
+from their canonical file (dr/ for PENDING-G1, the future files of paper_sources.FUTURE
+otherwise); while that file is missing, the panel shows a red "pending" note instead of the
+points, and the run lists it. Interim per-arm values are never drawn.
+
+Style (writing guide §12-14): drawn at final size (column 3.5 in, figure* 7.14 in), 8 pt text,
+Palatino through LaTeX (text.usetex with newpxtext + newpxmath, the paper's own fonts since
+2026-12-12; Type 1, no Type 3; needs `latex` on PATH, the TeX Live of the paper build is used when
+it is not), Wong palette with redundant markers / line styles, no titles inside plots. Labels are
+LaTeX: escape %, &, #, _ outside math.
+
+Run (eval venv, low priority):
+  nice -n 19 /Volumes/EXTDISK/phasm-stego/phasm/eval/.venv/bin/python -I \\
+      /Volumes/EXTDISK/phasm-stego/phasm/eval/scripts/build_paper_figures.py
 """
+from __future__ import annotations
+
 import json
 import os
+import shutil
+import statistics as st
+import sys
+from collections import defaultdict
 from pathlib import Path
 
-import matplotlib.pyplot as plt
-import numpy as np
+import matplotlib
 
-SCRIPT_DIR = Path(__file__).resolve().parent  # eval/scripts/
-EVAL = SCRIPT_DIR.parent                       # eval/
-REPO = EVAL.parent                             # monorepo root or phasmcore root
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+from matplotlib.lines import Line2D  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import paper_sources as ps  # noqa: E402
+from paper_sources import LEDGER, RATE, Pending, get, load  # noqa: E402
+
+COL_W = 3.5    # IEEEtran column width, inches
+TEXT_W = 7.14  # both columns (figure*)
+OUT = ps.out_dir()
+
+if shutil.which("latex") is None:  # the paper build's TeX Live (EXTDISK)
+    os.environ["PATH"] = "/Volumes/EXTDISK/Apps/texlive/2026/bin/universal-darwin" + os.pathsep + os.environ["PATH"]
+plt.rcParams.update({
+    "pdf.fonttype": 42, "ps.fonttype": 42,
+    "text.usetex": True, "text.latex.preamble": r"\usepackage{newpxtext,newpxmath}",
+    "font.family": "serif",
+    "font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8, "legend.fontsize": 7,
+    "xtick.labelsize": 7, "ytick.labelsize": 7, "axes.linewidth": 0.6,
+    "lines.linewidth": 1.1, "lines.markersize": 3.5, "savefig.bbox": "tight", "savefig.pad_inches": 0.02,
+    "legend.framealpha": 0.95, "legend.handlelength": 2.2, "pdf.compression": 9,
+})
+WONG = {"blue": "#0072B2", "vermilion": "#D55E00", "green": "#009E73", "purple": "#CC79A7",
+        "orange": "#E69F00", "sky": "#56B4E9", "yellow": "#F0E442", "grey": "#7f7f7f", "lgrey": "#bdbdbd",
+        "mgrey": "#8a8a8a"}  # mgrey: reference lines, 3.4:1 on white (W3 accessibility, 2026-12-11)
+PH = dict(color=WONG["vermilion"], marker="o", linestyle="-", label="Phasm")
+JU = dict(color=WONG["blue"], marker="s", linestyle="--", label="published J-UNIWARD")
+UE = dict(color=WONG["green"], marker="^", linestyle="-.", label="UERD")
+BANDS_P = (0.05, 0.10, 0.20)
+PENDING_STYLE = dict(color="firebrick", fontsize=5.5, ha="center", va="center", linespacing=1.0,
+                     bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="firebrick", lw=0.6))
+ALT: dict[str, str] = {}
 
 
-def _resolve_out_dir() -> Path:
-    env = os.environ.get("PHASM_FIGURES_OUT")
-    if env:
-        return Path(env).resolve()
-    marketing_figures = REPO / "marketing" / "research" / "figures"
-    if marketing_figures.is_dir():
-        return marketing_figures
-    return EVAL / "figures"
-
-
-OUT = _resolve_out_dir()
-OUT.mkdir(parents=True, exist_ok=True)
-
-
-# ----------------------------------------------------------------------
-# Figure 1 — Phase 4 deniability ceiling
-# ----------------------------------------------------------------------
-
-def fig_phase4_ceiling() -> None:
-    """9 attack methodologies measured on the shadow-count discrimination task.
-
-    AUC ordered by class:
-      black-box CNN  -> low (under-extracts)
-      stat-aware hand-crafted (XGBoost / MLP) -> highest
-      white-box cost-pool-aware -> near chance (cost-pool defense)
-    """
-    attacks = [
-        # (label, class, AUC, half-CI or std, dataset)
-        ("Multi-feature LR",     "ensemble",  0.481, 0.144, "BOSSbase n=160"),
-        ("White-box (gray)",     "white-box", 0.517, 0.028, "BOSSbase n=79"),
-        ("White-box (color)",    "white-box", 0.551, 0.011, "ALASKA n=387"),
-        ("CNN SRNet",            "cnn",       0.556, 0.003, "BOSSbase n=900×3"),
-        ("Single feature",       "single",    0.572, 0.000, "BOSSbase n=160"),
-        ("XGBoost (color, min)", "stat-aware",0.685, 0.018, "ALASKA n=387"),
-        ("XGBoost (color, full)","stat-aware",0.701, 0.022, "ALASKA n=387"),
-        ("XGBoost (gray)",       "stat-aware",0.803, 0.009, "BOSSbase n=1496"),
-        ("MLP (gray)",           "stat-aware",0.870, 0.006, "BOSSbase n=1496"),
-    ]
-    # Wong (Nature 2011) colorblind-safe palette. Avoids the red-green
-    # confusion (deuteranopia / protanopia ~5-8% of males).
-    klass_colors = {
-        "ensemble":   "#7f7f7f",   # gray
-        "single":     "#bdbdbd",   # lighter gray (distinguishable from ensemble)
-        "cnn":        "#0072B2",   # Wong blue
-        "white-box":  "#009E73",   # Wong bluish-green
-        "stat-aware": "#D55E00",   # Wong vermilion
-    }
-    # Hatching adds a redundant non-color cue for accessibility.
-    klass_hatch = {
-        "ensemble":   "",
-        "single":     "//",
-        "cnn":        "",
-        "white-box":  "..",
-        "stat-aware": "xx",
-    }
-    klass_labels = {
-        "ensemble":   "Naive ensemble",
-        "single":     "Single-feature",
-        "cnn":        "Deep CNN (black-box)",
-        "white-box":  "White-box cost-pool-aware",
-        "stat-aware": "Stat-aware feature mining",
-    }
-
-    fig, ax = plt.subplots(figsize=(7.4, 4.2))
-    xs = np.arange(len(attacks))
-    aucs = np.array([a[2] for a in attacks])
-    errs = np.array([a[3] for a in attacks])
-    colors = [klass_colors[a[1]] for a in attacks]
-    hatches = [klass_hatch[a[1]] for a in attacks]
-    bars = ax.bar(xs, aucs, yerr=errs, capsize=3, color=colors,
-                  edgecolor="black", linewidth=0.5)
-    for bar, h in zip(bars, hatches):
-        bar.set_hatch(h)
-    ax.set_xticks(xs)
-    ax.set_xticklabels([a[0] for a in attacks], fontsize=8,
-                       rotation=30, ha="right")
-    ax.axhline(0.5, color="black", linestyle=":", linewidth=0.8,
-               label="chance (AUC=0.5)")
-    ax.axhline(0.85, color="firebrick", linestyle="--", linewidth=0.8,
-               label="trivial-detection threshold (AUC=0.85)")
-    ax.set_ylabel("AUC (shadow-count discrimination)", fontsize=10)
-    ax.set_ylim(0.4, 0.95)
-    ax.set_title("Shadow-count deniability: AUC ceiling across nine attacks",
-                 fontsize=10)
-    # Class legend
-    used = set(a[1] for a in attacks)
-    handles = [plt.Rectangle((0,0),1,1, color=klass_colors[k]) for k in used]
-    labels = [klass_labels[k] for k in used]
-    ax.legend(handles=handles + [
-        plt.Line2D([0], [0], color="black", linestyle=":"),
-        plt.Line2D([0], [0], color="firebrick", linestyle="--"),
-    ], labels=labels + ["chance", "trivial-detection"],
-        fontsize=7, loc="upper left", framealpha=0.95)
-    ax.grid(axis="y", linestyle="--", alpha=0.3)
-    fig.tight_layout()
-    out = OUT / "fig_phase4_ceiling.pdf"
-    fig.savefig(out, bbox_inches="tight")
-    fig.savefig(out.with_suffix(".png"), bbox_inches="tight", dpi=150)
+def save(fig, name: str, alt: str) -> None:
+    fig.savefig(OUT / f"{name}.pdf")
     plt.close(fig)
-    print(f"saved {out}")
+    (OUT / f"{name}.alt.txt").write_text(alt.strip() + "\n")
+    ALT[name] = alt
+    print(f"saved {OUT / name}.pdf")
 
 
-# ----------------------------------------------------------------------
-# Figure 2 — Cost-pool fraction sensitivity
-# ----------------------------------------------------------------------
+def chance(ax, y=0.5):
+    ax.axhline(y, color="black", linestyle=":", linewidth=0.8, zorder=0)
 
-def fig_cost_pool_sensitivity() -> None:
-    """Per-fraction AUC sweep: 5/10/20/50/100% pool sizes.
 
-    Gray data (E5, 4 seeds x 5 folds pooled) is the clean signal: small
-    fractions are at chance, large fractions leak marginally.
-    """
-    fractions = [5, 10, 20, 50, 100]
+def band_lines(ax):
+    for p in BANDS_P:
+        ax.axvline(p, color=WONG["mgrey"], linestyle=":", linewidth=0.7, zorder=0)
 
-    # Gray: pooled 20-fold from E5
-    seeds_gray = [2026, 12345, 67890, 99]
-    gray_per_frac = {f: [] for f in fractions}
-    for s in seeds_gray:
-        sub = "" if s == 2026 else f"/s{s}"
-        path = EVAL / f"runs/2026-05-14-cost-pool-sensitivity-gray{sub}/results.json"
-        d = json.loads(path.read_text())
-        for entry in d["per_fraction"]:
-            gray_per_frac[entry["fraction_pct"]].extend(entry["auc_per_fold"])
 
-    # Color: pool 4 seeds (s2026 from 2026-05-14 + s12345/s67890/s99 from
-    # 2026-05-16) for 20-fold CIs.
-    color_per_frac_folds = {f: [] for f in fractions}
-    color_paths = [
-        EVAL / "runs/2026-05-14-cost-pool-sensitivity-color/results.json",
-    ] + [EVAL / f"runs/2026-05-16-cost-pool-sensitivity-color-3seed/s{s}/results.json"
-         for s in (12345, 67890, 99)]
-    for cp in color_paths:
-        cd = json.loads(cp.read_text())
-        for e in cd["per_fraction"]:
-            color_per_frac_folds[e["fraction_pct"]].extend(e["auc_per_fold"])
-    color_per_frac = {f: (float(np.mean(color_per_frac_folds[f])),
-                          float(np.std(color_per_frac_folds[f], ddof=1)))
-                      for f in fractions}
+def pending_note(ax, text: str, x=0.5, y=0.5):
+    ax.text(x, y, text, transform=ax.transAxes, **PENDING_STYLE)
 
-    fig, axes = plt.subplots(1, 2, figsize=(8.0, 3.2), sharey=True)
-    xs = np.arange(len(fractions))
-    width = 0.6
 
-    # Gray panel
-    means = np.array([np.mean(gray_per_frac[f]) for f in fractions])
-    errs = np.array([
-        1.96 * np.std(gray_per_frac[f], ddof=1) / np.sqrt(len(gray_per_frac[f]))
-        for f in fractions
-    ])
-    # Wong-palette: bluish-green (#009E73) for "at chance" (CI includes 0.5),
-    # vermilion (#D55E00) for "above chance". Hatch redundancy: solid for
-    # at-chance, dense crosshatch for above-chance.
-    bar_colors = ["#009E73" if m + e < 0.5 or m - e <= 0.5 else "#D55E00"
-                  for m, e in zip(means, errs)]
-    bar_hatches = ["" if m + e < 0.5 or m - e <= 0.5 else "xx"
-                   for m, e in zip(means, errs)]
-    bars0 = axes[0].bar(xs, means, width=width, yerr=errs, capsize=4,
-                color=bar_colors,
-                edgecolor="black", linewidth=0.5)
-    for bar, h in zip(bars0, bar_hatches):
-        bar.set_hatch(h)
-    axes[0].axhline(0.5, color="black", linestyle=":", linewidth=0.8)
-    axes[0].set_xticks(xs)
-    axes[0].set_xticklabels([f"{f}%" for f in fractions])
-    axes[0].set_xlabel("Cost-pool fraction (% of Y nzAC)")
-    axes[0].set_ylabel("White-box attacker AUC")
-    axes[0].set_title("(a) BOSSbase grayscale (n=79, 4 seeds × 5 folds)", fontsize=10)
-    axes[0].set_ylim(0.35, 0.75)
-    axes[0].grid(axis="y", linestyle="--", alpha=0.3)
+def try_(fn, default=None):
+    try:
+        return fn()
+    except Pending as p:
+        LEDGER.add(p)
+        return default
 
-    # Color panel — 4 seeds x 5 folds = 20 folds
-    means_c = np.array([color_per_frac[f][0] for f in fractions])
-    n_color = 20
-    errs_c = np.array([1.96 * color_per_frac[f][1] / np.sqrt(n_color) for f in fractions])
-    bar_colors_c = ["#009E73" if m + e < 0.5 or m - e <= 0.5 else "#D55E00"
-                    for m, e in zip(means_c, errs_c)]
-    bar_hatches_c = ["" if m + e < 0.5 or m - e <= 0.5 else "xx"
-                     for m, e in zip(means_c, errs_c)]
-    bars1 = axes[1].bar(xs, means_c, width=width, yerr=errs_c, capsize=4,
-                color=bar_colors_c, edgecolor="black", linewidth=0.5)
-    for bar, h in zip(bars1, bar_hatches_c):
-        bar.set_hatch(h)
-    axes[1].axhline(0.5, color="black", linestyle=":", linewidth=0.8)
-    axes[1].set_xticks(xs)
-    axes[1].set_xticklabels([f"{f}%" for f in fractions])
-    axes[1].set_xlabel("Cost-pool fraction (% of Y nzAC)")
-    axes[1].set_title("(b) ALASKA-2 color (n=387, 4 seeds × 5 folds)", fontsize=10)
-    axes[1].grid(axis="y", linestyle="--", alpha=0.3)
 
-    fig.suptitle("Cost-pool fraction sensitivity sweep",
-                 fontsize=11, y=1.02)
+def L(short: str, row: str):
+    return load(short, "PENDING-G1" if short.startswith("dr/") else "FINAL", row)
+
+
+def auc(short: str, arm: str, row: str, metric: str = "auc") -> float:
+    st_ = "PENDING-G1" if short.startswith("dr/") else "FINAL"
+    return ps.arm_metric(L(short, row), arm, metric, short, row, st_)
+
+
+def J(short: str, row: str, *keys):
+    st_ = "PENDING-G1" if short.startswith("dr/") else "FINAL"
+    return get(L(short, row), *keys, status=st_, row=row, src=short)
+
+
+def fmt(x, nd=3):
+    return f"{x:.{nd}f}"
+
+
+# =============================================================================================
+# F3: detectability vs payload per detector family
+# =============================================================================================
+M1 = ["p0200", "p0500", "p1000", "p2000", "p4000"]
+M1X = ["p0200", "p0500", "p1000", "p1500", "p2000", "p3000", "p4000"]
+HIST = {"p0200": "rj/hist10k_simgrid_p0200.json", "p0500": "rj/hist10k_sim_p0500.json", "p1000": "rj/hist10k_sim_p1000.json",
+        "p1500": "rj/hist10k_simgrid_p1500.json", "p2000": "rj/hist10k_sim_p2000.json", "p3000": "rj/hist10k_simgrid_p3000.json",
+        "p4000": "rj/hist10k_simgrid_p4000.json"}
+LO = {k: v.replace("hist10k", "4e10k") for k, v in HIST.items()}
+DG_PH = {"p0200": "rj/dctrgfr10k_sim_p0200.json", "p0500": "rj/dctrgfr10k_rule_p0500.json", "p1000": "rj/dctrgfr10k_rule_p1000.json",
+         "p2000": "rj/dctrgfr10k_m7_p2000.json", "p4000": "rj/dctrgfr10k_sim_p4000.json"}
+DG_CMP = {"p0200": "rj/dctrgfr10k_sim_p0200.json", "p0500": "rj/dctrgfr10k_rule_p0500.json", "p1000": "rj/dctrgfr10k_rule_p1000.json",
+          "p2000": "dr/dctrgfr10k_sim_p2000.json", "p4000": "rj/dctrgfr10k_sim_p4000.json"}
+SR = "srnet/srnet_stats.json"
+JS = "jin/jin_stats.json"
+
+
+def series(points: list[tuple[str, str, str]], arm: str, row: str):
+    """points: (code, file); returns xs, ys, pending codes (a missing comparison file or arm)."""
+    xs, ys, pend = [], [], []
+    for code, src in points:
+        try:
+            ys.append(auc(src, arm, row))
+            xs.append(RATE[code])
+        except Pending as p:
+            LEDGER.add(p)
+            pend.append(code)
+    return xs, ys, pend
+
+
+def arms_of(src: str, row: str) -> set[str]:
+    d = L(src, row)
+    return set(d.get("arms") or [k for k in d[ps.model_of(d)] if not k.startswith("paired") and isinstance(d[ps.model_of(d)][k], dict)])
+
+
+def fig_f3() -> None:
+    fig, axes = plt.subplots(1, 4, figsize=(TEXT_W, 2.05), sharex=True, sharey=True)  # W3 cut: one row
+    axes = axes.ravel()
+    alt_parts = []
+    panel_pending = {}
+
+    def feature_panel(ax, label, ph_src: dict, cmp_src: dict, codes, row, cmp_row):
+        xs, ys, _ = series([(c, ph_src[c]) for c in codes], "phasm", row)
+        ax.plot(xs, ys, **PH)
+        pend = []
+        out = {"Phasm": dict(zip(xs, ys))}
+        for style, arm in ((JU, "juni-pub"), (UE, "uerd")):
+            gx, gy = [], []  # the panel's payload grid; NaN breaks the line where a point is missing
+            for c in codes:
+                src = cmp_src[c]
+                gx.append(RATE[c])
+                if src.startswith("dr/") and not ps.exists(src):
+                    LEDGER.add(Pending("PENDING-G1", cmp_row, src))
+                    pend.append(c)
+                    gy.append(np.nan)
+                    continue
+                if arm not in try_(lambda src=src: arms_of(src, cmp_row), set()):
+                    gy.append(np.nan)  # arm not part of this payload's design
+                    continue
+                x2, y2, p2 = series([(c, src)], arm, cmp_row)
+                pend += p2
+                gy.append(y2[0] if y2 else np.nan)
+            ax.plot(gx, gy, **style)
+            out[style["label"]] = {x_: y_ for x_, y_ in zip(gx, gy) if not np.isnan(y_)}
+        ax.set_title(label, loc="left", fontsize=7, pad=2)
+        if pend:
+            ps_ = sorted({RATE[c] for c in pend})
+            pending_note(ax, "pending (one-$d_{\\mathrm{sub}}$ re-run):\ncomparison arms at\n$p$ = " + ", ".join(f"{p:.2f}" for p in ps_),
+                         x=0.73, y=0.2)
+            panel_pending[label] = ps_
+        return out
+
+    def describe(label, out):
+        """Key numbers only: Phasm and J-UNIWARD at the policy payloads 0.05 and 0.20 (alt text)."""
+        ph, ju = out["Phasm"], out.get(JU["label"], {})
+        parts = []
+        for p_ in (0.05, 0.20):
+            if p_ in ph:
+                parts.append(f"{fmt(ph[p_])}" + (f" vs {fmt(ju[p_])}" if p_ in ju else " vs pending") + f" at {p_:.2f}")
+        return f"{label.split(' ', 1)[1]} " + "; ".join(parts)
+
+    rows = []
+    # W3 cut (2026-12-11): histogram, low-order, DCTR and GFR panels dropped (values in Table V)
+    rows.append(("(a) DCTR+GFR", feature_panel(axes[0], "(a) DCTR+GFR", DG_PH, DG_CMP, M1, "VI-M1-01", "VI-M1-06")))
+    sca = ["p0500", "p1000", "p2000"]
+    rows.append(("(b) SCA-GFR", feature_panel(axes[1], "(b) SCA-GFR", {c: f"rj/sca10k_{c}.json" for c in sca},
+                                              {c: f"dr/sca10k_{c}.json" for c in sca}, sca, "VI-M1-03", "VI-M1-07")))
+
+    # (c) SRNet, three seeds: mean +- sd (0.02: seed 42)
+    ax = axes[2]
+    sr = {}
+    for arm, style in (("phasm", PH), ("juni-pub", JU)):
+        xs, ys, es = [], [], []
+        for code in M1X:
+            try:
+                if code == "p0200":
+                    v = [J(SR, "VI-M1-14", "runs", f"{arm}-p0200-s42", "auc")]
+                else:
+                    v = [J(SR, "VI-M1-14", "runs", f"{arm}-{code}-s{sd}", "auc") for sd in (42, 43, 44)]
+            except Pending as p:
+                LEDGER.add(p)
+                continue
+            m, sd_ = ps.mean_sd(v) if len(v) > 1 else (v[0], 0.0)
+            xs.append(RATE[code]); ys.append(m); es.append(sd_)
+        ax.errorbar(xs, ys, yerr=es, capsize=1.5, elinewidth=0.6, **style)
+        sr[style["label"]] = dict(zip(xs, ys))
+    ax.set_title("(c) SRNet, matched", loc="left", fontsize=7, pad=2)
+    rows.append(("(c) SRNet (three seeds, mean; 0.02 one seed)", {"Phasm": sr["Phasm"], JU["label"]: sr[JU["label"]]}))
+    # (d) JIN-SRNet, one seed, image-bootstrap CIs
+    ax = axes[3]
+    jin = {"p0500": "-p0500-from-p1000-s42", "p1000": "-p1000-s42", "p2000": "-p2000-s42"}
+    jn = {}
+    for arm, style in (("phasm", PH), ("juni-pub", JU)):
+        xs, ys, lo, hi = [], [], [], []
+        for code, suf in jin.items():
+            r = try_(lambda arm=arm, suf=suf: J(JS, "VI-M1-17", "runs", arm + suf))
+            if r is None:
+                continue
+            xs.append(RATE[code]); ys.append(r["auc"]); lo.append(r["auc"] - r["auc_ci"][0]); hi.append(r["auc_ci"][1] - r["auc"])
+        ax.errorbar(xs, ys, yerr=[lo, hi], capsize=1.5, elinewidth=0.6, **style)
+        jn[style["label"]] = dict(zip(xs, ys))
+    ax.set_title("(d) JIN-SRNet, matched", loc="left", fontsize=7, pad=2)
+    rows.append(("(d) JIN-SRNet (one seed; 0.05 trained from the 0.10 models)", jn))
+
+    for i, ax in enumerate(axes):
+        chance(ax)
+        band_lines(ax)
+        ax.grid(linestyle="--", alpha=0.3, linewidth=0.4)
+        ax.set_xlim(0, 0.42)
+        ax.set_ylim(0.47, 1.0)
+        ax.set_xticks([0, 0.1, 0.2, 0.3, 0.4])
+        if True:
+            ax.set_xlabel(r"payload $p$ (bpnzAC)")
+        if i % 4 == 0:
+            ax.set_ylabel("AUC")
+    handles = [Line2D([], [], **PH), Line2D([], [], **JU), Line2D([], [], **UE),
+               Line2D([], [], color="black", linestyle=":", linewidth=0.8, label="chance"),
+               Line2D([], [], color=WONG["mgrey"], linestyle=":", linewidth=0.8, label="policy bands 0.05 / 0.10 / 0.20")]
+    fig.legend(handles=handles, loc="upper center", ncol=5, bbox_to_anchor=(0.5, 1.08), frameon=False)
+    fig.tight_layout(h_pad=0.5, w_pad=0.3)
+    alt = ("Four-panel line chart, one row, of detection AUC (y axis, 0.47 to 1.0) against payload p in bits per "
+           "non-zero AC coefficient (x axis, 0 to 0.42) on BOSSbase QF 75, for four detectors: DCTR+GFR, SCA-GFR, matched SRNet and matched JIN-SRNet. Phasm is the "
+           "vermilion solid line with circles, published J-UNIWARD the blue dashed line with squares, UERD the green "
+           "dash-dotted line with triangles; a black dotted line marks chance (0.5) and grey dotted vertical lines mark "
+           "the policy bands at 0.05, 0.10 and 0.20. Panels (c) and (d) show error bars: seed standard deviation for SRNet, "
+           "bootstrap 95 % interval for JIN-SRNet; the feature-detector intervals are smaller than the markers. ")
+    alt += "AUC of Phasm vs J-UNIWARD: " + "; ".join(describe(lab, out) for lab, out in rows) + "."
+    if panel_pending:
+        alt += (" Red boxes mark panels whose comparison arms wait for the one-d_sub re-run; those points are not drawn yet.")
+    save(fig, "fig_f3_detectability", alt)
+
+
+# =============================================================================================
+# F4: coding loss vs payload with the constraint-height inset
+# =============================================================================================
+def fig_f4() -> None:
+    ce, hs = "rj/coder_eff_10k.json", "rj/m7_hsweep.json"
+    rel = J(ce, "VI-CL-01", "release")
+    codes = ["p0200", "p0500", "p1000", "p1500", "p2000", "p3000", "p4000"]
+    x = [RATE[c] for c in codes]
+    med = [rel[c]["d_over_bound_median"] for c in codes]
+    iq = [rel[c]["d_over_bound_iqr"] for c in codes]
+    fig, ax = plt.subplots(figsize=(COL_W, 2.35))
+    ax.fill_between(x, [a for a, _ in iq], [b for _, b in iq], color=WONG["vermilion"], alpha=0.15, linewidth=0, label="interquartile range")
+    ax.plot(x, med, color=WONG["vermilion"], marker="o", linestyle="-", label="Phasm ($h = 9$), median")
+    em = rel["empty"]
+    ax.errorbar([em["rate_median"]], [em["d_over_bound_median"]],
+                yerr=[[em["d_over_bound_median"] - em["d_over_bound_iqr"][0]], [em["d_over_bound_iqr"][1] - em["d_over_bound_median"]]],
+                color=WONG["vermilion"], marker="o", mfc="white", linestyle="none", capsize=1.5, elinewidth=0.6,
+                label="empty message (smallest frame)")
+    nm = J(ce, "VI-CL-01", "arms_p2000_10k", "nomix")
+    ax.plot([0.20], [nm["d_over_bound_median"]], color="black", marker="x", linestyle="none", markersize=4.5,
+            label="one code width per layer, 0.20")
+    ax.axhline(1.0, color="black", linestyle=":", linewidth=0.8)
+    ax.set_xlabel(r"payload $p$ (bpnzAC)")
+    ax.set_ylabel("distortion / bound")
+    ax.set_xlim(-0.005, 0.42)
+    ax.set_ylim(1.13, 1.33)
+    ax.grid(linestyle="--", alpha=0.3, linewidth=0.4)
     fig.tight_layout()
-    out = OUT / "fig_cost_pool_sensitivity.pdf"
-    fig.savefig(out, bbox_inches="tight")
-    fig.savefig(out.with_suffix(".png"), bbox_inches="tight", dpi=150)
-    plt.close(fig)
-    print(f"saved {out}")
+    fig.legend(loc="upper center", fontsize=6, ncol=2, bbox_to_anchor=(0.5, 0.035), frameon=False, columnspacing=1.0)
+    # inset: distortion relative to h = 9
+    ins = ax.inset_axes([0.55, 0.52, 0.42, 0.44])
+    hsw = J(hs, "VI-M7-07", "by_payload")
+    hk = [7, 8, 9, 10, 11, 12]
+    styles = {"p0500": (WONG["green"], "^", "-."), "p1000": (WONG["blue"], "s", "--"), "p2000": (WONG["vermilion"], "o", "-")}
+    for code, (c, m, ls) in styles.items():
+        ins.plot(hk, [hsw[code][f"h{h}"]["dist_ratio_to_h9_median"] for h in hk], color=c, marker=m, linestyle=ls,
+                 linewidth=0.8, markersize=2.5, label=f"{RATE[code]:.2f}")
+    ins.axhline(1.0, color="black", linestyle=":", linewidth=0.6)
+    ins.set_xticks(hk)
+    ins.tick_params(labelsize=5.5, length=2, pad=1)
+    ins.set_xlabel("constraint height $h$", fontsize=6, labelpad=1)
+    ins.set_ylabel("dist. / ($h = 9$)", fontsize=6, labelpad=1)
+    ins.legend(fontsize=5, loc="upper right", title="$p$", title_fontsize=5, handlelength=1.6, borderaxespad=0.2)
+    ins.grid(linestyle="--", alpha=0.3, linewidth=0.3)
+    n_lo, n_hi = min(rel[c]["n"] for c in rel), max(rel[c]["n"] for c in rel)
+    h20 = hsw["p2000"]
+    alt = (f"Line chart of the coder's distortion divided by the optimal-embedding bound (y axis, 1.13 to 1.33; a dotted line "
+           f"marks 1, the bound) against payload p (x axis, 0 to 0.42), median over {n_lo:,}-{n_hi:,} BOSSbase QF 75 covers. "
+           f"Phasm (vermilion solid line, circles, shaded interquartile range) falls from {fmt(med[0])} at p = 0.02 to "
+           f"{fmt(rel['p1000']['d_over_bound_median'])} at 0.10 and stays near {fmt(med[-1])} up to 0.40; the empty message "
+           f"(open circle at p = {em['rate_median']:.3f}) sits at {fmt(em['d_over_bound_median'])}. A black cross at 0.20 marks one "
+           f"code width per layer at {fmt(nm['d_over_bound_median'])}. Inset: distortion relative to constraint height h = 9 "
+           f"against h from 7 to 12 for p = 0.05 (green), 0.10 (blue) and 0.20 (vermilion); the three lines overlap, from "
+           f"{fmt(h20['h7']['dist_ratio_to_h9_median'])} at h = 7 to {fmt(h20['h12']['dist_ratio_to_h9_median'])} at h = 12 "
+           f"(p = 0.20, {h20['n']} covers).")
+    save(fig, "fig_f4_coding_loss", alt)
 
 
-# ----------------------------------------------------------------------
-# Figure 3 — Capacity sweep (Ghost vs Shadow vs Deep Cover)
-# ----------------------------------------------------------------------
-
-def fig_capacity_sweep() -> None:
-    """Per-bucket bpnzAC distributions for Ghost / Ghost-SI / Shadow / Armor.
-
-    Shows: shadow ~5x Ghost (cover-distribution invariant), Ghost-SI gives
-    ~43% boost from side-information.
-    """
-    summary_path = EVAL / "runs/2026-05-12-capacity-sweep/summary.json"
-    summary = json.loads(summary_path.read_text())
-
-    bucket_labels = {
-        "bossbase_qf75_gray": "BOSSbase\nQF75 gray",
-        "alaska2_color":      "ALASKA-2\ncolor",
-        "real_world_jpeg":    "Real-world\nphotos",
-    }
-    buckets = list(bucket_labels.keys())
-
-    fig, axes = plt.subplots(1, 2, figsize=(8.4, 3.6))
-
-    # Panel A: bpnzAC rates as bars per mode per bucket
-    # (Deep-Cover SI bytes are recorded but bpnzAC wasn't computed in the
-    # 2026-05-12 sweep; see §6.5 prose for the ~43% boost number.)
-    # Wong palette: blue for Ghost, vermilion for Shadow.
-    modes = [("ghost_bpnzAC", "Primary (J-UNIWARD)", "#0072B2"),
-             ("shadow_bpnzAC", "Shadow (cost-pool LSB)", "#D55E00")]
-
-    x = np.arange(len(buckets))
-    width = 0.38
-    for i, (key, label, color) in enumerate(modes):
-        means = []
-        errs = []
-        for b in buckets:
-            d = summary.get(b, {})
-            ent = d.get(key) or {}
-            means.append(ent.get("mean") or 0.0)
-            errs.append(ent.get("std") or 0.0)
-        axes[0].bar(x + (i - 0.5) * width, means, width, yerr=errs, capsize=3,
-                    label=label, color=color, edgecolor="black", linewidth=0.4)
-    axes[0].set_xticks(x)
-    axes[0].set_xticklabels([bucket_labels[b] for b in buckets])
-    axes[0].set_ylabel("Payload rate (bits per nzAC)")
-    axes[0].set_title("(a) Mean ± std bpnzAC rate per mode", fontsize=10)
-    # Legend at center-left (y≈0.5) — clear of Ghost bars near 0.18 and
-    # Shadow bars near 0.97. Upper-left would overlap the Shadow bar top
-    # at BOSSbase QF75 (~0.97); lower-right would overlap Ghost bars.
-    axes[0].legend(fontsize=7, loc="center left", framealpha=0.95)
-    axes[0].grid(axis="y", linestyle="--", alpha=0.3)
-    axes[0].set_ylim(0, 1.1)
-
-    # Panel B: shadow/ghost ratio scatter — shadow ~5x Ghost
-    ratios_per_bucket = {}
-    for b in buckets:
-        d = summary.get(b, {})
-        r = (d.get("shadow_per_ghost_ratio") or {}).get("mean")
-        rstd = (d.get("shadow_per_ghost_ratio") or {}).get("std", 0.0)
-        ratios_per_bucket[b] = (r, rstd)
-    ratios = [ratios_per_bucket[b][0] or 0 for b in buckets]
-    rstds = [ratios_per_bucket[b][1] or 0 for b in buckets]
-    axes[1].bar(np.arange(len(buckets)), ratios, yerr=rstds, capsize=4,
-                color="#CC79A7", edgecolor="black", linewidth=0.5)  # Wong reddish-purple
-    axes[1].axhline(5.0, color="black", linestyle=":", linewidth=0.8,
-                    label="rule of thumb: 5×")
-    axes[1].set_xticks(np.arange(len(buckets)))
-    axes[1].set_xticklabels([bucket_labels[b] for b in buckets])
-    axes[1].set_ylabel("Shadow / primary capacity ratio")
-    axes[1].set_title("(b) Shadow capacity is ≈5× the primary across buckets",
-                       fontsize=10)
-    # Legend at lower-right (clear of the Real-world bucket's tall error
-    # bar that reaches y≈7.5 in the upper-right area).
-    axes[1].legend(fontsize=8, loc="lower right", framealpha=0.95)
-    axes[1].set_ylim(0, 8)
-    axes[1].grid(axis="y", linestyle="--", alpha=0.3)
-
-    fig.suptitle("§6.5 — Capacity sweep across cover sources",
-                 fontsize=11, y=1.02)
-    fig.tight_layout()
-    out = OUT / "fig_capacity_sweep.pdf"
-    fig.savefig(out, bbox_inches="tight")
-    fig.savefig(out.with_suffix(".png"), bbox_inches="tight", dpi=150)
-    plt.close(fig)
-    print(f"saved {out}")
+# =============================================================================================
+# F5: exact side information vs plain
+# =============================================================================================
+def fig_f5() -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(COL_W, 2.25), sharey=True)
+    codes = ps.CODES
+    det_style = {"dctr": (WONG["blue"], "o"), "gfr": (WONG["vermilion"], "^")}
+    alt_parts = []
+    for ax, (qlab, pat, row) in zip(axes, (("(a) QF 75", "dr/m2_si75_{det}_{code}.json", "VI-M2-01"),
+                                           ("(b) QF 92", "rj/m2qf_si92_{det}_{code}.json", "VI-M2-02"))):
+        missing = False
+        desc = []
+        for det, (c, m) in det_style.items():
+            for arm, ls, mfc in (("N", "-", c), ("X", "--", "white")):
+                xs, ys = [], []
+                for code in codes:
+                    src = pat.format(det=det, code=code)
+                    v = try_(lambda src=src, arm=arm: auc(src, arm, row))
+                    if v is None:
+                        missing = True
+                        continue
+                    xs.append(RATE[code]); ys.append(v)
+                ax.plot(xs, ys, color=c, marker=m, linestyle=ls, mfc=mfc)
+                if xs:
+                    lab = "plain" if arm == "N" else "exact side information"
+                    desc.append(f"{det.upper()} {lab} {fmt(ys[0])} at {xs[0]:.2f} to {fmt(ys[-1])} at {xs[-1]:.2f}")
+        ax.axvline(0.20, color=WONG["mgrey"], linestyle=":", linewidth=0.8, zorder=0)
+        ax.axvline(0.25, color=WONG["mgrey"], linestyle="--", linewidth=0.8, zorder=0)
+        chance(ax)
+        ax.text(0.04, 0.96, qlab, transform=ax.transAxes, ha="left", va="top", fontsize=7)
+        if missing and not desc:
+            pending_note(ax, "pending:\none-$d_{\\mathrm{sub}}$ re-run\n(VI-M2-01)", x=0.5, y=0.55)
+        elif missing:
+            pending_note(ax, "partly pending", x=0.6, y=0.2)
+        ax.set_xlim(0, 0.42)
+        ax.set_ylim(0.47, 1.0)
+        ax.set_xticks([0, 0.1, 0.2, 0.3, 0.4])
+        ax.set_xlabel(r"payload $p$ (bpnzAC)")
+        ax.grid(linestyle="--", alpha=0.3, linewidth=0.4)
+        alt_parts.append(f"Panel {qlab}: " + ("; ".join(desc) + "." if desc else "pending (the one-d_sub re-run has not produced these files yet)."))
+    axes[0].set_ylabel("AUC")
+    handles = [Line2D([], [], color=WONG["blue"], marker="o", linestyle="-", label="DCTR, plain"),
+               Line2D([], [], color=WONG["blue"], marker="o", mfc="white", linestyle="--", label="DCTR, exact SI"),
+               Line2D([], [], color=WONG["vermilion"], marker="^", linestyle="-", label="GFR, plain"),
+               Line2D([], [], color=WONG["vermilion"], marker="^", mfc="white", linestyle="--", label="GFR, exact SI"),
+               Line2D([], [], color=WONG["mgrey"], linestyle=":", label="max, plain (0.20)"),
+               Line2D([], [], color=WONG["mgrey"], linestyle="--", label="max, exact SI (0.25)")]
+    fig.legend(handles=handles, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.17), frameon=False, fontsize=6)
+    fig.tight_layout(w_pad=0.4)
+    alt = ("Two-panel line chart of detection AUC (y axis, 0.47 to 1.0) against payload p (x axis, 0 to 0.42) on BOSSbase "
+           "covers written by Phasm's cover writer, (a) at QF 75 and (b) at QF 92. DCTR is blue with circles, GFR vermilion "
+           "with triangles; solid lines with filled markers are plain embedding on the cover JPEG, dashed lines with open "
+           "markers embedding with exact side information. Grey vertical lines mark the policy maxima: dotted at 0.20 (plain), "
+           "dashed at 0.25 (exact side information); a black dotted line marks chance. Points beyond an arm's maximum "
+           "(plain above 0.20, exact side information above 0.25, so both at 0.30 and 0.40) are beyond policy. "
+           + " ".join(alt_parts))
+    save(fig, "fig_f5_side_information", alt)
 
 
-# ----------------------------------------------------------------------
-# Table — bit-exact reproducibility
-# ----------------------------------------------------------------------
-
-def write_bit_exact_table() -> None:
-    md = """\
-# §6.6 Bit-exact reproducibility — CI artifact
-
-Cross-platform deterministic invariants validated by `cross_platform.rs`
-test suite (pinned via `core/.github/workflows/bit-exact.yml`). Each
-checkmark indicates the test passes the pinned bit-exact assertion at
-HEAD on that platform on the most recent CI run (2026-05-12).
-
-| Platform | det_math (sin/cos/atan2/hypot) | PRNG permutation (`select_and_permute`) | FFT (Cooley–Tukey + Bluestein) |
-|---|---|---|---|
-| Ubuntu 22.04 (x86_64)         | ✓ | ✓ | ✓ |
-| Ubuntu 24.04 (aarch64)        | ✓ | ✓ | ✓ |
-| macOS 14 (aarch64 Apple Silicon) | ✓ | ✓ | ✓ |
-| Windows 11 (x86_64 MSVC)      | ✓ | ✓ | ✓ |
-| WASM (wasm-pack target nodejs) | ✓ | ✓ | ✓ |
-
-iOS / Android targets are not in the CI matrix but are field-validated
-via the published apps (the same `det_math` polynomials and `select_and_permute`
-fixture are compiled identically by `cargo-ndk` and `cbindgen`-emitted
-static libs).
-"""
-    out = OUT / "fig_bit_exact_table.md"
-    out.write_text(md)
-    print(f"saved {out}")
+# =============================================================================================
+# F6: the coercer's count test
+# =============================================================================================
+SIZES = [("b64", "64 B"), ("s0250", "0.025"), ("s0500", "0.05"), ("s1000", "0.10")]
 
 
-# ----------------------------------------------------------------------
-# Figure 4 — §6.2 single-message PE-vs-payload curve (headline figure)
-# ----------------------------------------------------------------------
-
-def fig_eval_singlemsg_pe() -> None:
-    """Phasm Ghost vs J-UNIWARD reference, PE vs payload (BOSSbase QF75 SRNet).
-
-    Headline figure of §6.2 per the original paper plan. Two series:
-      - J-UNI native: detector trained on J-UNI@p, tested on J-UNI@p
-      - Phasm Ghost:  same detector, tested on Phasm Ghost@p (cross-stego)
-
-    Numbers are the FINAL test PE from train.log (J-UNI native) and the
-    cover-vs-stego decision-error rate from the cross-stego inference
-    results.json files. Cells without data show as gaps.
-    """
-    # J-UNI native: SRNet trained on J-UNI@QF75@p, tested on J-UNI@QF75@p.
-    # FINAL test PE from each train.log. Phase 1c-curriculum2 for 0.10 (the
-    # 0.40 floor was a known training collapse without curriculum init).
-    juni_native = {
-        0.05: 0.449,   # E9 from-scratch (2026-05-14)
-        0.10: 0.404,   # Phase 1c curriculum 2 (2026-05-11) — actual test.pe
-        0.20: 0.293,   # E9 from-scratch (2026-05-15)
-        0.30: 0.204,   # E9 from-scratch (2026-05-15, landed overnight)
-        0.40: 0.148,   # Phase 1c original (2026-05-10)
-        0.50: 0.080,   # E9 from-scratch (2026-05-16, deferred handler)
-    }
-
-    # Phasm Ghost vs same detector at matched payload, n=1000 paired.
-    # All six cells now come from cross_eval_pe.py with the cover/stego
-    # scores written out as results.json {FA, MD, PE, AUC} in each run dir.
-    phasm_eval: dict[float, float] = {}
-
-    # 0.05 / 0.20 / 0.30 / 0.50 cells live as per-image score JSONs in the
-    # 2026-05-16 cross-stego inference run (PE computed inline below).
-    cross_stego_dir = EVAL / "runs/2026-05-16-e9-eval-vs-phasm"
-    if cross_stego_dir.exists():
-        for p in (0.05, 0.20, 0.30, 0.50):
-            p_pad = f"{int(round(p * 100)):03d}"
-            cover_f = cross_stego_dir / f"cover_qf75_byDet{p_pad}.json"
-            phasm_f = cross_stego_dir / f"phasm_qf75_pf{p_pad}.json"
-            if cover_f.exists() and phasm_f.exists():
-                cover = json.loads(cover_f.read_text())
-                phasm = json.loads(phasm_f.read_text())
-                cs = np.array([r["stego_prob"] for r in cover["per_image"].values()])
-                ps = np.array([r["stego_prob"] for r in phasm["per_image"].values()])
-                fa = float((cs > 0.5).mean())
-                md = float((ps <= 0.5).mean())
-                phasm_eval[p] = (fa + md) / 2
-
-    # 0.10 / 0.40 cells live as canonical results.json (regenerated 2026-05-17
-    # after the paper review found the legacy path1c-eval cells were
-    # mislabeled; see 2026-05-17 paper-review-findings doc).
-    for p, run in [(0.10, "2026-05-17-e9-eval-vs-phasm-pf010"),
-                   (0.40, "2026-05-17-e9-eval-vs-phasm-pf040")]:
-        results_f = EVAL / f"runs/{run}/results.json"
-        if results_f.exists():
-            phasm_eval[p] = float(json.loads(results_f.read_text())["PE"])
-
-    # Hardcoded fallbacks if the dirs aren't present (reviewer flow on a
-    # data-less phasmcore checkout).
-    phasm_eval.setdefault(0.05, 0.404)
-    phasm_eval.setdefault(0.10, 0.352)
-    phasm_eval.setdefault(0.20, 0.245)
-    phasm_eval.setdefault(0.30, 0.234)
-    phasm_eval.setdefault(0.40, 0.220)
-    phasm_eval.setdefault(0.50, 0.165)
-
-    fig, ax = plt.subplots(figsize=(5.6, 3.6))
-    payloads_juni = sorted(juni_native.keys())
-    payloads_phasm = sorted(phasm_eval.keys())
-
-    ax.plot(payloads_juni, [juni_native[p] for p in payloads_juni],
-            marker="o", linestyle="-", color="#0072B2", linewidth=1.6,
-            markersize=7, label="J-UNI native (SRNet trained on J-UNI@$p$)")
-    ax.plot(payloads_phasm, [phasm_eval[p] for p in payloads_phasm],
-            marker="^", linestyle="--", color="#D55E00", linewidth=1.6,
-            markersize=7, label="Phasm (same detector, cross-stego)")
-    ax.axhline(0.5, color="black", linestyle=":", linewidth=0.8,
-               label="chance ($P_E = 0.5$)")
-    ax.axhline(0.05, color="firebrick", linestyle="--", linewidth=0.6,
-               label="trivial-detection ($P_E = 0.05$)")
-    ax.set_xlabel(r"Payload rate (bits per non-zero AC)")
-    ax.set_ylabel(r"SRNet detection error $P_E$")
-    ax.set_xlim(0.0, 0.55)
-    ax.set_ylim(0.0, 0.55)
-    ax.set_xticks([0.05, 0.10, 0.20, 0.30, 0.40, 0.50])
-    ax.grid(linestyle="--", alpha=0.3)
-    ax.set_title("Single-message security: Phasm vs J-UNIWARD reference (BOSSbase QF75)",
-                 fontsize=9)
-    ax.legend(fontsize=8, loc="upper right", framealpha=0.95)
-    fig.tight_layout()
-    out = OUT / "fig_eval_singlemsg_pe.pdf"
-    fig.savefig(out, bbox_inches="tight")
-    fig.savefig(out.with_suffix(".png"), bbox_inches="tight", dpi=150)
-    plt.close(fig)
-    print(f"saved {out}")
+def fig_f6() -> None:
+    fig, axes = plt.subplots(1, 2, figsize=(COL_W, 2.45), sharey=True)
+    x = np.arange(len(SIZES))
+    q, wb, srt = "rj/m4_quant.json", "rj/m4_whitebox_auc.json", "srnet/srnet_m3m4_tail_stats.json"
+    S = {"dctr": dict(color=WONG["blue"], marker="o", linestyle="-", label="DCTR"),
+         "gfr": dict(color=WONG["vermilion"], marker="^", linestyle="--", label="GFR"),
+         "est": dict(color=WONG["green"], marker="s", linestyle="-.", label="payload estimator"),
+         "srnet": dict(color=WONG["purple"], marker="D", linestyle=(0, (3, 1, 1, 1, 1, 1)), label="SRNet"),
+         "jin": dict(color="black", marker="v", linestyle="-", label="JIN-SRNet"),  # black: orange was too close to GFR's vermilion (W3)
+         "key": dict(color=WONG["grey"], marker="x", linestyle=":", label="key-derived statistics (best)")}
+    alt = []
+    for pi, (ax, (k, arm, title)) in enumerate(zip(axes, ((0, "sh1", "(a) primary alone vs + one shadow"),
+                                                          (1, "sh2", "(b) one vs two shadows")))):
+        desc = []
+        for det in ("dctr", "gfr"):
+            ys = [auc(f"rj/m4_{det}_p1000-{s}_ref{k}.json", arm, "VI-M4-03" if k == 0 else "VI-M4-02") for s, _ in SIZES]
+            ax.plot(x, ys, **{kk: v for kk, v in S[det].items() if kk != "label"})
+            desc.append(f"{det.upper()} " + ", ".join(fmt(v) for v in ys))
+        test = "sh0_vs_sh1" if k == 0 else "sh1_vs_sh2"
+        ys = [J(q, "VI-M4-08", "tests", f"p1000-{s}_{test}", "auc") for s, _ in SIZES]
+        ax.plot(x, ys, **{kk: v for kk, v in S["est"].items() if kk != "label"})
+        desc.append("payload estimator " + ", ".join(fmt(v) for v in ys))
+        if k == 1:
+            xs, ys = [], []
+            for i, (s, _) in enumerate(SIZES):
+                v = try_(lambda s=s: J(srt, "VI-M4-11", "runs", f"m4-sh1v2-{s}-s42", "auc")) if s != "s0250" else None
+                xs.append(i); ys.append(np.nan if v is None else v)
+            ax.plot(xs, ys, **{kk: v for kk, v in S["srnet"].items() if kk != "label"})
+            desc.append("SRNet " + ", ".join(f"{fmt(v)} at {SIZES[i][1]}" for i, v in zip(xs, ys) if not np.isnan(v))
+                        + " (not run at 0.025)")
+        else:
+            xs, ys, pend = [], [], []
+            for i, (s, _) in enumerate(SIZES):
+                if s not in ("b64", "s1000"):
+                    continue
+                row = "VI-M4-16" if s == "s1000" else "VI-M4-17"
+                v = try_(lambda s=s, row=row: ps.get(ps.future("jin-count", row), "runs", f"m4-sh0v1-p1000-{s}-s42", "auc",
+                                                       status="PENDING-COUNT", row=row, src="jin/jin_stats.json"))
+                if v is None:
+                    pend.append(i)
+                else:
+                    xs.append(i); ys.append(v)
+            ax.plot(xs, ys, **{kk: v for kk, v in S["jin"].items() if kk != "label"})
+            for i in pend:
+                ax.text(i, 0.93, "JIN\npending", ha="center", va="center", fontsize=5.5, color="firebrick",
+                        bbox=dict(boxstyle="round,pad=0.15", fc="white", ec="firebrick", lw=0.5))
+            desc.append("JIN-SRNet " + (", ".join(f"{fmt(v)} at {SIZES[i][1]}" for i, v in zip(xs, ys)) if xs else "pending (running)"))
+        kv = []
+        for s, _ in SIZES:
+            pk = f"{s}:sh0_vs_sh1_{s}" if k == 0 else f"{s}:sh1_{s}_vs_sh2_{s}"
+            stats = J(wb, "VI-M4-09", "pairs", pk, "stats")
+            kv.append(max(v["auc"] for v in stats.values() if v["group"] == "attack"))
+        ax.plot(x, kv, **{kk: v for kk, v in S["key"].items() if kk != "label"})
+        desc.append("best key-derived statistic " + ", ".join(fmt(v) for v in kv))
+        if k == 1:  # 0.10, one vs two: beyond policy
+            ax.axvspan(2.6, 3.4, color=WONG["lgrey"], alpha=0.35, linewidth=0, zorder=0)
+            ax.text(3.0, 0.40 + 0.03, "beyond\npolicy", ha="center", va="bottom", fontsize=5.5, color="black")
+        chance(ax)
+        ax.set_xticks(x)
+        ax.set_xticklabels([lab for _, lab in SIZES])
+        ax.set_xlabel("shadow size")
+        ax.set_ylim(0.40, 1.0)
+        ax.set_xlim(-0.4, 3.4)
+        ax.grid(axis="y", linestyle="--", alpha=0.3, linewidth=0.4)
+        ax.set_title(title, fontsize=7, pad=3)
+        alt.append(f"Panel {title}: " + "; ".join(desc) + " (at 64 B, 0.025, 0.05 and 0.10).")
+    axes[0].set_ylabel("AUC")
+    handles = [Line2D([], [], **S[k_]) for k_ in ("dctr", "gfr", "est", "srnet", "jin", "key")]
+    fig.legend(handles=handles, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.17), frameon=False, fontsize=6)
+    fig.tight_layout(w_pad=0.4)
+    txt = ("Two-panel line chart of the AUC of count tests (y axis, 0.40 to 1.0) against the shadow size (x axis: 64 B, 0.025, "
+           "0.05, 0.10 bits per non-zero AC coefficient), BOSSbase QF 75, primary at 0.10. Series: DCTR (blue solid, circles), "
+           "GFR (vermilion dashed, triangles), a payload estimator trained without shadow data (green dash-dot, squares), "
+           "SRNet (purple, diamonds, panel b only), JIN-SRNet (black, downward triangles, panel a; run at 64 B and 0.10 only) and the "
+           "best of the key-derived statistics of the informed coercer (grey dotted, crosses). A black dotted line marks "
+           "chance; in panel (b) a grey band marks 0.10, where two shadows exceed the policy maximum. " + " ".join(alt))
+    save(fig, "fig_f6_count", txt)
 
 
-def fig_eval_shadowN_pe() -> None:
-    """E10 SRNet + E15 EfficientNet PE vs shadow-count N on BOSSbase QF75.
-
-    Per-N max series (n varies 40-100 per N):
-      - SRNet J-UNI@QF75@0.20 from-scratch  (E10, native test PE 0.293)
-      - EfficientNet-B0 ImageNet-pretrained (E15, F7 follow-up; only plotted
-        if the E15 per_n_pe.json file is present — drops the curve
-        automatically if E15 has not run yet)
-    Plus the SRNet universal-subset (n=40) curve.
-    """
-    src = EVAL / "runs/2026-05-17-e10-shadow-pe-curve/per_n_pe.json"
-    d = json.loads(src.read_text())
-    ns = sorted(int(k) for k in d["per_N"].keys())
-    pe_universal = [d["per_N"][str(n)]["universal_subset"]["PE"] for n in ns]
-    pe_max       = [d["per_N"][str(n)]["per_n_max"]["PE"] for n in ns]
-    n_max        = [d["per_N"][str(n)]["per_n_max"]["n_stego"] for n in ns]
-    n_universal  = d["n_universal_subset"]
-
-    # E15 EfficientNet — load if present
-    e15_path = EVAL / "runs/2026-05-17-e15-effnet-shadow-pe-curve/per_n_pe.json"
-    eff_pe_max = None
-    if e15_path.exists():
-        eff_d = json.loads(e15_path.read_text())
-        eff_pe_max = [eff_d["per_N"][str(n)]["per_n_max"]["PE"] for n in ns]
-
-    # JIN-pretrained EfficientNet (Tier 2) — answers the "why not JIN?" review
-    # point: a stronger, steganalysis-specific pretrain is still flat on Phasm.
-    jin_path = EVAL / "runs/2026-06-03-jin-T2-shadow-pe-curve/per_n_pe.json"
-    jin_pe_max = None
-    if jin_path.exists():
-        jin_d = json.loads(jin_path.read_text())
-        jin_pe_max = [(lambda v: v["PE"] if isinstance(v, dict) else v)(
-                       jin_d["per_N"][str(n)]["per_n_max"]) for n in ns]
-
-    fig, ax = plt.subplots(figsize=(5.6, 3.6))
-    # Wong blue (SRNet universal), vermilion (SRNet per-N max),
-    # bluish-green (EffNet per-N max) — colorblind-safe palette.
-    ax.plot(ns, pe_universal, marker="o", linestyle="-",
-            color="#0072B2", linewidth=1.8, markersize=8,
-            label=f"SRNet (univ.\\ subset, $n_{{paired}}={n_universal}$)")
-    ax.plot(ns, pe_max, marker="^", linestyle="--",
-            color="#D55E00", linewidth=1.4, markersize=7,
-            label=f"SRNet (per-$N$ max, $n_{{paired}}=$" +
-                  ",".join(str(x) for x in n_max) + ")")
-    if eff_pe_max is not None:
-        ax.plot(ns, eff_pe_max, marker="s", linestyle="-.",
-                color="#009E73", linewidth=1.6, markersize=7,
-                label="EffNet ImageNet-pretrained (per-$N$ max)")
-    if jin_pe_max is not None:
-        ax.plot(ns, jin_pe_max, marker="D", linestyle=":",
-                color="#CC79A7", linewidth=1.6, markersize=6,
-                label="EffNet JIN-pretrained (per-$N$ max)")
-    ax.axhline(0.5, color="black", linestyle=":", linewidth=0.8,
-               label="chance ($P_E = 0.5$)")
-    ax.set_xlabel(r"Shadow count $N$")
-    ax.set_ylabel(r"Detection error $P_E$")
-    ax.set_xticks(ns)
-    ax.set_xticklabels(["0\n(primary only)", "1", "2", "3", "4"])
-    # Expand y-range slightly to accommodate EffNet curve (may go below 0.45 if
-    # pretrained detector sees through wash-out)
-    y_lo, y_hi = 0.45, 0.60
-    for _series in (eff_pe_max, jin_pe_max):
-        if _series is not None:
-            y_lo = min(y_lo, min(_series) - 0.02)
-            y_hi = max(y_hi, max(_series) + 0.02)
-    ax.set_ylim(y_lo, y_hi)
-    ax.set_xlim(-0.3, 4.3)
-    ax.grid(linestyle="--", alpha=0.3)
-    title = ("Shadow-message security: detection error vs shadow count\n"
-             "BOSSbase QF75; from-scratch SRNet vs EffNet "
-             "(ImageNet & JIN pretrained)")
-    ax.set_title(title, fontsize=9)
-    ax.legend(fontsize=7, loc="upper left", framealpha=0.95)
-    fig.tight_layout()
-    out = OUT / "fig_eval_shadowN_pe.pdf"
-    fig.savefig(out, bbox_inches="tight")
-    fig.savefig(out.with_suffix(".png"), bbox_inches="tight", dpi=150)
-    plt.close(fig)
-    print(f"saved {out}")
+# =============================================================================================
+# F7 (optional): ROC from per-image logits
+# =============================================================================================
+def logits(job: str):
+    for short in (f"srnet-scores/{job}/test_logits.json", f"campaign/srnet/runs/{job}/test_logits.json"):
+        p = ps.resolve(short)
+        if p.exists():
+            LEDGER.used.add(short)
+            rows = json.loads(p.read_text())
+            neg = np.array([float(r[1]) for r in rows])
+            pos = np.array([float(r[2]) for r in rows])
+            return neg, pos, short
+    return None
 
 
-def main() -> None:
+def roc(neg, pos):
+    s = np.concatenate([neg, pos])
+    y = np.concatenate([np.zeros(len(neg)), np.ones(len(pos))])
+    o = np.argsort(-s, kind="mergesort")
+    s, y = s[o], y[o]
+    tp, fp = np.cumsum(y), np.cumsum(1 - y)
+    keep = np.r_[np.diff(s) != 0, True]
+    tpr = np.r_[0, tp[keep] / len(pos)]
+    fpr = np.r_[0, fp[keep] / len(neg)]
+    return fpr, tpr
+
+
+def auc_rank(neg, pos):
+    allv = np.concatenate([neg, pos])
+    order = allv.argsort(kind="mergesort")
+    ranks = np.empty(len(allv))
+    sv = allv[order]
+    i = 0
+    while i < len(sv):  # mid-ranks for ties
+        j = i
+        while j + 1 < len(sv) and sv[j + 1] == sv[i]:
+            j += 1
+        ranks[order[i:j + 1]] = (i + j) / 2 + 1
+        i = j + 1
+    rp = ranks[len(neg):].sum()
+    return (rp - len(pos) * (len(pos) + 1) / 2) / (len(pos) * len(neg))
+
+
+def fig_f7() -> bool:
+    jobs = {(arm, code, sd): f"{arm}-{code}-s{sd}" for arm in ("phasm", "juni-pub") for code in ("p0500", "p2000") for sd in (42, 43, 44)}
+    data = {}
+    for key, job in jobs.items():
+        r = logits(job)
+        if r is None:
+            print(f"F7 skipped: logits of {job} not reachable")
+            LEDGER.warn(f"F7 (optional) skipped: no test_logits.json for {job}")
+            return False
+        neg, pos, short = r
+        a = auc_rank(neg, pos)
+        ref = J(SR, "VI-M1-22", "runs", job, "auc")
+        if abs(a - ref) > 1e-9:
+            LEDGER.warn(f"F7: AUC from {short} = {a:.6f} differs from srnet_stats {ref:.6f}")
+        data[key] = (neg, pos, a)
+    fig, axes = plt.subplots(1, 2, figsize=(COL_W, 1.95), sharey=True)
+    alt = []
+    for ax, code, lab in zip(axes, ("p0500", "p2000"), ("(a) $p = 0.05$", "(b) $p = 0.20$")):
+        ds = []
+        for arm, style in (("phasm", PH), ("juni-pub", JU)):
+            aucs = []
+            for i, sd in enumerate((42, 43, 44)):
+                neg, pos, a = data[(arm, code, sd)]
+                fpr, tpr = roc(neg, pos)
+                ax.plot(fpr, tpr, color=style["color"], linestyle=style["linestyle"], linewidth=0.7, alpha=0.9)
+                aucs.append(a)
+            ds.append(f"{'Phasm' if arm == 'phasm' else 'J-UNIWARD'} AUC " + ", ".join(fmt(v) for v in aucs))
+        ax.plot([0, 1], [0, 1], color="black", linestyle=":", linewidth=0.8)
+        ax.set_xlim(0, 1)
+        ax.set_ylim(0, 1)
+        ax.set_aspect("equal")
+        ax.set_xlabel("false-alarm rate")
+        ax.text(0.04, 0.96, lab, transform=ax.transAxes, ha="left", va="top", fontsize=7)
+        ax.grid(linestyle="--", alpha=0.3, linewidth=0.4)
+        alt.append(f"Panel p = {RATE[code]:.2f}: " + "; ".join(ds) + " (seeds 42, 43, 44).")
+    axes[0].set_ylabel("detection rate")
+    handles = [Line2D([], [], color=PH["color"], linestyle="-", label="Phasm"),
+               Line2D([], [], color=JU["color"], linestyle="--", label="published J-UNIWARD"),
+               Line2D([], [], color="black", linestyle=":", label="chance")]
+    fig.legend(handles=handles, loc="lower center", ncol=3, bbox_to_anchor=(0.5, -0.12), frameon=False, fontsize=6)
+    fig.tight_layout(w_pad=0.6)
+    n = len(data[("phasm", "p2000", 42)][0])
+    txt = ("Two-panel ROC chart, detection rate (y axis, 0 to 1) against false-alarm rate (x axis, 0 to 1), for matched "
+           f"SRNet on BOSSbase QF 75 test sets of about {n:,} cover-stego pairs, at payload 0.05 (a) and 0.20 (b). Each panel "
+           "has three thin vermilion solid curves for Phasm and three thin blue dashed curves for published J-UNIWARD, "
+           "one per training seed; a black dotted diagonal marks chance. " + " ".join(alt))
+    save(fig, "fig_f7_roc", txt)
+    return True
+
+
+# =============================================================================================
+# F8: capacity on phone photos
+# =============================================================================================
+def fig_f8() -> None:
+    rows = ps.capacity_rows("VI-M6-11")
+    excluded = sum(1 for r in ps.read_tsv("campaign/f8/capacity.tsv", "VI-M6-11")
+                   if r["kind"] == "png" and r["ghostDeepCoverBands"] != "True")
+    by = defaultdict(list)
+    for r in rows:
+        by[(r["kind"], "native" if r["kind"] == "native" else r["mp"])].append(r)
+    sizes = sorted({float(m) for k, m in by if k == "jpeg"})
+    bands = [("ghostComfort", "comfort", WONG["green"], "o"), ("ghostCaution", "caution", WONG["orange"], "s"),
+             ("ghostMax", "maximum", WONG["vermilion"], "^")]
+    fig, ax = plt.subplots(figsize=(COL_W, 2.5))
+    alt = []
+    for fld, lab, c, m in bands:
+        for kind, ls, mfc in (("jpeg", "-", c), ("png", "--", "white")):
+            xs, ys = [], []
+            for sz in sizes:
+                key = (kind, f"{sz:g}")
+                if key not in by:
+                    continue
+                xs.append(sz)
+                ys.append(st.median(float(r[fld]) for r in by[key]))
+            ax.plot(xs, ys, color=c, marker=m, linestyle=ls, mfc=mfc)
+            if kind == "jpeg":
+                alt.append(f"{lab} (writer cover) from {ps.count(ys[0])} B at {xs[0]:g} MP to {ps.count(ys[-1])} B at {xs[-1]:g} MP")
+        nat = by[("native", "native")]
+        mx = st.median(float(r["mp"]) for r in nat)
+        my = st.median(float(r[fld]) for r in nat)
+        ax.plot([mx], [my], color=c, marker="*", markersize=7, markeredgecolor="black", markeredgewidth=0.4, linestyle="none")
+        alt.append(f"phone JPEG as written, {lab}: {ps.count(my)} B at the median {mx:g} MP")
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlabel("image size (megapixels)")
+    ax.set_ylabel("capacity (bytes)")
+    ax.set_xticks([0.5, 1, 2, 4, 8, 12, 24, 48])
+    ax.set_xticklabels(["0.5", "1", "2", "4", "8", "12", "24", "48"])
+    ax.minorticks_off()
+    ax.grid(linestyle="--", alpha=0.3, linewidth=0.4, which="major")
+    handles = [Line2D([], [], color=c, marker=m, linestyle="none", label=lab) for _, lab, c, m in bands]
+    handles += [Line2D([], [], color="black", linestyle="-", label="cover from the writer"),
+                Line2D([], [], color="black", linestyle="--", marker="o", mfc="white", label="exact side information"),
+                Line2D([], [], color="white", marker="*", markeredgecolor="black", markersize=7, linestyle="none",
+                       label="phone JPEG as written")]
+    ax.legend(handles=handles, loc="upper left", fontsize=6, ncol=2, columnspacing=0.8, handlelength=1.8)
+    n_native = len(by[("native", "native")])
+    n12 = len(by.get(("png", "12"), []))
+    txt = (f"Log-log line chart of capacity in bytes (y axis) against image size in megapixels (x axis, 0.5 to 48) for "
+           f"{n_native} phone photos, medians per size. Colours mark the three policy bands: comfort green with circles, "
+           "caution orange with squares, maximum vermilion with triangles. Solid lines with filled markers: the photo resized "
+           "and written by Phasm's cover writer (JPEG input, plain embedding); dashed lines with open markers: the same pixels "
+           "given as the precover (exact side information). Stars: per-band medians of the photos' own JPEGs as the phone wrote them, at their median "
+           f"size. The maximum grows linearly with the number of non-zero AC coefficients, comfort with its square root. "
+           f"Fewer photos are large: {len(by.get(('jpeg', '24'), []))} reach 24 MP and {len(by.get(('jpeg', '48'), []))} reaches 48 MP. "
+           f"At 12 MP the exact-SI medians use {n12} photos: {excluded} "
+           "photos of exactly 4000 x 3000 pixels are left out because the measured build treated their identity resize as a "
+           "decoded JPEG and gave them no side information. " + "; ".join(alt) + ".")
+    save(fig, "fig_f8_capacity", txt)
+
+
+# =============================================================================================
+# F9: phone photos, detection per band
+# =============================================================================================
+BANDS = [("comfort", "comfort"), ("caution", "caution"), ("p0250", "0.025"), ("p0500", "0.05"), ("p1000", "0.10"), ("max", "max")]
+
+
+def fig_f9() -> None:
+    m6 = "rj/m6_stats.json"
+    x = np.arange(len(BANDS))
+    fig, ax = plt.subplots(figsize=(COL_W, 2.35))
+    alt = []
+    for arm, c, m, ls, lab, off in (("A", WONG["vermilion"], "o", "-", "phone JPEG as written", -0.08),
+                                    ("B", WONG["blue"], "s", "--", "side information from re-processed pixels", 0.08)):
+        ys = [J(m6, "VI-M6-02", f"{arm}_{b}", "choice_auc") for b, _ in BANDS]
+        cis = [J(m6, "VI-M6-02", f"{arm}_{b}", "choice_auc_ci95") for b, _ in BANDS]
+        tiles = [J(m6, "VI-M6-05", f"{arm}_{b}", "tile_auc") for b, _ in BANDS]
+        kb = [J(m6, "VI-M6-02", f"{arm}_{b}", "payload", "kb_median") for b, _ in BANDS]
+        ax.errorbar(x + off, ys, yerr=[[y - lo for y, (lo, _) in zip(ys, cis)], [hi - y for y, (_, hi) in zip(ys, cis)]],
+                    color=c, marker=m, linestyle=ls, capsize=1.5, elinewidth=0.6, label=f"{lab}, per photo")
+        ax.plot(x + off, tiles, color=c, marker=m, mfc="white", linestyle=":", linewidth=0.8, label=f"{lab}, per tile")
+        alt.append(f"{lab}: per-photo AUC " + ", ".join(f"{fmt(y)} ({b}, {k * 1.024:.1f} kB)" for y, (_, b), k in zip(ys, BANDS, kb))
+                   + "; per-tile AUC " + ", ".join(fmt(t) for t in tiles))
+    chance(ax)
+    ax.set_xticks(x)
+    ax.set_xticklabels([b for _, b in BANDS])
+    ax.set_xlabel("policy band or payload (bpnzAC for the fixed rates)")
+    ax.set_ylabel("AUC")
+    ax.set_ylim(0.48, 0.78)
+    ax.grid(axis="y", linestyle="--", alpha=0.3, linewidth=0.4)
+    ax.legend(loc="upper left", fontsize=5.8, handlelength=2.0)
+    n = J(m6, "VI-M6-02", "A_comfort", "n_photos")
+    txt = (f"Line chart of detection AUC (y axis, 0.48 to 0.78) of a matched JIN-SRNet on {n} phone photos per policy band "
+           "(x axis: comfort, caution, 0.025, 0.05, 0.10 and the maximum). Vermilion circles, solid line: the photo's JPEG as "
+           "the phone wrote it, plain embedding (maximum nzAC/5); blue squares, dashed line: the photo decoded, realigned and "
+           "rewritten, embedded with side information from those pixels (maximum nzAC/4). Filled markers with 95 % bootstrap "
+           "intervals: AUC per photo (tile scores pooled); open markers on dotted lines: AUC per tile. A black dotted line "
+           "marks chance. Source-matched, payload-mismatched, luminance only, one seed per fold: a lower bound. " + " ".join(alt) + ".")
+    save(fig, "fig_f9_photo_auc", txt)
+
+
+# =============================================================================================
+def main() -> int:
     print(f"[build_paper_figures] OUT = {OUT}")
-    fig_phase4_ceiling()
-    fig_cost_pool_sensitivity()
-    fig_capacity_sweep()
-    fig_eval_singlemsg_pe()
-    fig_eval_shadowN_pe()
-    write_bit_exact_table()
-    print(f"\nAll figures in {OUT}")
+    for fn in (fig_f3, fig_f4, fig_f5, fig_f6, fig_f8, fig_f9):
+        fn()
+    if not fig_f7():
+        for suf in (".pdf", ".alt.txt"):
+            (OUT / f"fig_f7_roc{suf}").unlink(missing_ok=True)
+    rep = LEDGER.report("build_paper_figures")
+    (OUT / "pending_figures.txt").write_text(rep + "\n")
+    print(rep)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

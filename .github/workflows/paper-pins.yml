@@ -1,0 +1,429 @@
+# Paper v3.1 reproducibility pins (artifact item R1): the current image
+# embedding (Ghost v3.1), bit-exact on every platform the paper names.
+#
+# - native: tests/paper_pins.rs (cost map, IDCT probe, STC trellis, H-hat,
+#   structural key, keyed order, pair bits, Deep Cover cover writer, full
+#   fixed-seed encodes with decode round trips), with and without the
+#   `parallel` feature, plus the older pins this workflow re-runs unchanged:
+#   tests/cross_platform.rs (det_math, ChaCha, FFT), the cost kernel, the
+#   Ghost encode pins of tests/cascade_cross_platform_pin.rs (with and
+#   without `parallel`) and the lib pins (trellis kernel, cover writer,
+#   ChaCha stream, shadow H-hat seed, rng goldens incl. the v3.1 keyed
+#   layouts, and v31's deterministic encode, made to assert by handing it
+#   PIN_ENCODE_LIB_CASE as PHASM_V3_PIN), and the lib's encode-equivalence
+#   tests with `parallel` (memory budgets and workers, the web's split
+#   encode, order on disk, streamed; the last two not on Windows).
+# - wasm: the wasm-bridge with test hooks in Node, built twice: with SIMD128
+#   (what phasm.app ships; the monorepo's .cargo/config.toml sets it) and
+#   scalar. It computes every pin the bridge can reach (trellis kernel,
+#   ChaCha stream, cost kernel, cost map, IDCT probe costs, Deep Cover
+#   pixels and cover, the three full encodes) and compares them with the
+#   constants of tests/paper_pins.rs, which it reads at run time: one source
+#   for inputs and expected values.
+# - summary: one table of every pin value per platform (paper-summary).
+#
+# The toolchain is the channel of rust-toolchain.toml (the paper's pin, rustc
+# 1.99.1 when this was written), installed explicitly so the WASM target is
+# added to that toolchain. Manual trigger, and on every paper tag.
+#
+# x86_64 dispatch: GitHub's x86_64 runners all have AVX2, so the kernels
+# that choose at run time take their AVX paths here (the cost pass's
+# `uniward_simd`: AVX; the cover writer's integer DCT `pixels_aan`: AVX2).
+# The x86 scalar fallbacks are not exercised by this workflow. They are the
+# same scalar functions the scalar WASM build runs (checked here), and
+# x86_64-apple-darwin under Rosetta 2, which reports no AVX, ran them
+# natively with the same pins (2026-12-10). The STC trellis has no x86 kernel
+# (scalar on every x86 runner).
+#
+# Not here: x86_64-apple-darwin (no free Intel macOS runner since
+# 2025-12-04), iOS and Android (no device runners).
+#
+# Tags: a later run of the paper artifact is tagged like `paper-v3.1-u1`,
+# never `paper-v3.1.1`: three dotted numbers match release.yml's
+# `**[0-9]+.[0-9]+.[0-9]+*` and would start a CLI release.
+
+name: paper-pins
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['paper-v*']
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  native:
+    name: native pins (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      # No submodules: image-only builds resolve rav1e from the crates.io
+      # index and need none of vendor/ (BUILDING.md).
+      - uses: actions/checkout@v4
+
+      - name: Read the pinned toolchain
+        id: pin
+        shell: bash
+        run: echo "channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel = "\(.*\)"$/\1/p')" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.pin.outputs.channel }}
+          components: rustfmt, clippy
+
+      - name: Check the toolchain
+        shell: bash
+        run: |
+          set -e
+          rustc --version
+          cargo --version
+          rustc --version | grep -q "^rustc ${{ steps.pin.outputs.channel }} " || {
+            echo "::error::rustc is not the pinned ${{ steps.pin.outputs.channel }}"
+            exit 1
+          }
+
+      - name: Paper pins (default features, then parallel)
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -eo pipefail
+          {
+            echo "RUSTC $(rustc --version)"
+            echo "== paper_pins, default features"
+            cargo test --release --test paper_pins -- --nocapture --test-threads=1
+            echo "== paper_pins, --features parallel"
+            cargo test --release --features parallel --test paper_pins -- --nocapture --test-threads=1
+          } 2>&1 | tee "pins-${TARGET}.log"
+          [ "$(grep -cE '^test result: ok\. 6 passed; 0 failed; 1 ignored;' "pins-${TARGET}.log")" -eq 2 ] || {
+            echo "::error::paper_pins did not pass all 6 tests in both feature sets"
+            exit 1
+          }
+
+      - name: Existing pins (det_math, cost kernel, Ghost encodes, lib goldens)
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -eo pipefail
+          V3_PIN=$(tr -d '\r\n' < tests/paper_pins.rs | grep -oE 'const PIN_ENCODE_LIB_CASE: &str = *"[0-9a-f]{64}"' | grep -oE '[0-9a-f]{64}' || true)
+          [ ${#V3_PIN} -eq 64 ] || { echo "::error::PIN_ENCODE_LIB_CASE not found in tests/paper_pins.rs"; exit 1; }
+          LIB_PINS=(
+            stego::stc::trellis::tests::trellis_hash_pinned
+            codec::jpeg::cover_writer::tests::output_is_pinned
+            stego::chacha_stream::tests::matches_rand_chacha
+            stego::ghost::shadow::tests::stc_hhat_seed_is_pinned
+            stego::rng_golden_tests::golden_raw_chacha_streams
+            stego::rng_golden_tests::golden_samplers
+            stego::rng_golden_tests::golden_keyed_layouts
+            stego::ghost::v31::tests::encode_is_deterministic_and_pinned
+          )
+          # Encode equivalence: the same bytes under every memory budget and
+          # worker count, from the web's split encode, with the keyed order
+          # on disk and streamed. Run with `parallel` (real workers). The
+          # last two are #[cfg(unix)]. 22-280 s each on a loaded M-series
+          # Mac (2026-12-10).
+          LIB_EQUIV=(
+            stego::ghost::v31::tests::encode_bytes_independent_of_budget_and_workers
+            stego::ghost::v31::tests::split_encode_is_byte_identical
+          )
+          if [ "$RUNNER_OS" != "Windows" ]; then
+            LIB_EQUIV+=(
+              stego::ghost::v31::tests::plan_with_the_order_on_disk_is_the_same
+              stego::ghost::stream::tests::streamed_plan_is_the_same
+            )
+          fi
+          {
+            echo "== cross_platform, cost_kernel_cross_platform, cascade_cross_platform_pin"
+            # One test thread: the cascade pins set PHASM_DETERMINISTIC_SEED
+            # without a lock.
+            cargo test --release --test cross_platform --test cost_kernel_cross_platform --test cascade_cross_platform_pin -- --test-threads=1
+            echo "== cascade_cross_platform_pin, --features parallel"
+            cargo test --release --features parallel --test cascade_cross_platform_pin -- --test-threads=1
+            echo "== lib pins (PHASM_V3_PIN=${V3_PIN})"
+            PHASM_V3_PIN="$V3_PIN" cargo test --release --lib -- --exact --nocapture "${LIB_PINS[@]}"
+            echo "== lib encode equivalence, --features parallel"
+            cargo test --release --features parallel --lib -- --exact "${LIB_EQUIV[@]}"
+          } 2>&1 | tee "existing-${TARGET}.log"
+          # --exact with a renamed test filters it out silently: count them
+          # (the two lib runs are the last two test binaries in the log).
+          grep -E '^test result:' "existing-${TARGET}.log" | tail -2 | head -1 | grep -qE "^test result: ok\. ${#LIB_PINS[@]} passed; 0 failed" || {
+            echo "::error::the lib pins did not all run (${#LIB_PINS[@]} expected)"
+            exit 1
+          }
+          grep -E '^test result:' "existing-${TARGET}.log" | tail -1 | grep -qE "^test result: ok\. ${#LIB_EQUIV[@]} passed; 0 failed" || {
+            echo "::error::the lib equivalence tests did not all run (${#LIB_EQUIV[@]} expected)"
+            exit 1
+          }
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pins-${{ matrix.target }}
+          path: |
+            pins-${{ matrix.target }}.log
+            existing-${{ matrix.target }}.log
+          if-no-files-found: error
+
+  wasm:
+    name: wasm pins (wasm32-unknown-unknown, ${{ matrix.variant }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: simd128
+            rustflags: -C target-feature=+simd128
+          - variant: scalar
+            rustflags: ""
+    runs-on: ubuntu-latest
+    steps:
+      # No submodules (as above). The mirror stages wasm-bridge/ next to core.
+      - uses: actions/checkout@v4
+
+      - name: Read the pinned toolchain
+        id: pin
+        shell: bash
+        run: echo "channel=$(tr -d '\r' < rust-toolchain.toml | sed -n 's/^channel = "\(.*\)"$/\1/p')" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.pin.outputs.channel }}
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install wasm-pack
+        run: cargo install wasm-pack --version 0.14.0 --locked
+
+      - name: Build the wasm-bridge (test hooks, Node)
+        shell: bash
+        env:
+          RUSTFLAGS: ${{ matrix.rustflags }}
+        run: |
+          set -e
+          rustc --version | grep -q "^rustc ${{ steps.pin.outputs.channel }} "
+          cd wasm-bridge
+          wasm-pack build --target nodejs --release --out-dir ../target/paper-pins-wasm -- --features test-hooks
+
+      - name: Pins in Node
+        shell: bash
+        env:
+          WASM_PKG: target/paper-pins-wasm
+          TARGET: wasm32-unknown-unknown-${{ matrix.variant }}
+        run: |
+          set -eo pipefail
+          {
+            echo "RUSTC $(rustc --version) (RUSTFLAGS='${{ matrix.rustflags }}')"
+            node - <<'NODEJS'
+          const fs = require('fs');
+          const path = require('path');
+          const crypto = require('crypto');
+          const phasm = require(path.resolve(process.env.WASM_PKG, 'phasm_wasm.js'));
+
+          // Inputs and expected values: the constants of tests/paper_pins.rs.
+          const src = fs.readFileSync('tests/paper_pins.rs', 'utf8');
+          const C = {};
+          for (const m of src.matchAll(/^const ([A-Z0-9_]+): &str =\s*"([^"\\]*)";\r?$/gm)) C[m[1]] = m[2];
+          for (const m of src.matchAll(/^const ([A-Z0-9_]+): (?:u64|usize) = ([0-9_]+);\r?$/gm)) C[m[1]] = Number(m[2].replace(/_/g, ''));
+          const need = ['COVER_PLAIN', 'IDCT_PROBE', 'PASS', 'SEED', 'MSG_PLAIN', 'MSG_DEEP_SEED', 'CHAIN_BLOCKS_DEEP',
+            'DC_WIDTH', 'DC_HEIGHT', 'DC_QUALITY', 'LIB_SEED', 'LIB_MSG_UNIT', 'LIB_MSG_REPEAT', 'LIB_PASS',
+            'PIN_TRELLIS_KERNEL', 'PIN_CHACHA_STREAM', 'PIN_COST_KERNEL', 'PIN_COST_MAP', 'PIN_IDCT_PROBE_JPEG',
+            'PIN_IDCT_PROBE_COSTS', 'PIN_DC_PIXELS', 'PIN_DC_COVER', 'PIN_ENCODE_PLAIN', 'PIN_ENCODE_LIB_CASE',
+            'PIN_ENCODE_DEEP_COVER'];
+          const missing = need.filter((k) => !(k in C));
+          if (missing.length) { console.log(`FAIL - constants not found in tests/paper_pins.rs: ${missing}`); process.exit(1); }
+
+          const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+          let passed = 0, failed = 0;
+          function check(name, fn) {
+            try { fn(); console.log(`ok   - ${name}`); passed++; }
+            catch (e) { console.log(`FAIL - ${name}: ${e.message || e}`); failed++; }
+          }
+          function pin(name, got) {
+            console.log(`PIN ${name} ${got}`);
+            if (got !== C[name]) throw new Error(`got ${got}, pinned ${C[name]}`);
+          }
+
+          // synthetic_rgb() of tests/paper_pins.rs.
+          function syntheticRgb(w, h) {
+            let s = 0x2545F491;
+            const out = new Uint8Array(w * h * 3);
+            const amps = [0, 2, 6, 18, 40];
+            let i = 0;
+            for (let y = 0; y < h; y++) {
+              for (let x = 0; x < w; x++) {
+                const amp = amps[(Math.floor(x / 48) * 7 + Math.floor(y / 48) * 3) % 5];
+                const base = [Math.floor(x * 255 / (w - 1)), Math.floor(y * 255 / (h - 1)), Math.floor((x + y) * 255 / (w + h - 2))];
+                for (const b of base) {
+                  s = (s ^ (s << 13)) >>> 0;
+                  s = (s ^ (s >>> 17)) >>> 0;
+                  s = (s ^ (s << 5)) >>> 0;
+                  const noise = amp === 0 ? 0 : (s % (2 * amp + 1)) - amp;
+                  out[i++] = Math.min(255, Math.max(0, b + noise));
+                }
+              }
+            }
+            return out;
+          }
+          // msg_deep(): a SHA-256 chain in hex.
+          function shaChainHex(seed, n) {
+            let b = crypto.createHash('sha256').update(seed).digest();
+            let s = '';
+            for (let i = 0; i < n; i++) { s += b.toString('hex'); b = crypto.createHash('sha256').update(b).digest(); }
+            return s;
+          }
+
+          const cover = new Uint8Array(fs.readFileSync(C.COVER_PLAIN));
+          const probe = new Uint8Array(fs.readFileSync(C.IDCT_PROBE));
+          check('trellis kernel', () => pin('PIN_TRELLIS_KERNEL', phasm.__test_trellis_hash()));
+          check('chacha stream', () => pin('PIN_CHACHA_STREAM', phasm.__test_chacha_hash()));
+          check('cost kernel', () => pin('PIN_COST_KERNEL', phasm.__test_cost_kernel_hashes().split(' ')[0]));
+          check('cost map', () => pin('PIN_COST_MAP', phasm.__test_cost_positions_hash(cover)));
+          check('IDCT probe fixture', () => pin('PIN_IDCT_PROBE_JPEG', sha(probe)));
+          check('IDCT probe costs', () => pin('PIN_IDCT_PROBE_COSTS', phasm.__test_cost_positions_hash(probe)));
+
+          const [w, h] = [C.DC_WIDTH, C.DC_HEIGHT];
+          const px = syntheticRgb(w, h);
+          let dc;
+          check('Deep Cover pixels', () => pin('PIN_DC_PIXELS', sha(px)));
+          check('Deep Cover cover writer', () => { dc = phasm.deep_cover_jpeg(px, w, h, C.DC_QUALITY); pin('PIN_DC_COVER', sha(dc)); });
+
+          let stego;
+          check('plain encode', () => {
+            phasm.__test_set_deterministic_seed(BigInt(C.SEED));
+            stego = phasm.encode(cover, C.MSG_PLAIN, C.PASS, 1);
+            const again = phasm.encode(cover, C.MSG_PLAIN, C.PASS, 1);
+            if (sha(again) !== sha(stego)) throw new Error('two encodes with the same seed differ');
+            pin('PIN_ENCODE_PLAIN', sha(stego));
+          });
+          check('plain decode', () => { const got = phasm.decode(stego, C.PASS); if (got !== C.MSG_PLAIN) throw new Error(`got '${got}'`); });
+          check('wrong passphrase fails', () => {
+            let got;
+            try { got = phasm.decode(stego, 'not the passphrase'); } catch (_) { return; }
+            throw new Error(`decoded '${got}'`);
+          });
+          check('lib-case encode', () => {
+            phasm.__test_set_deterministic_seed(BigInt(C.LIB_SEED));
+            const msg = C.LIB_MSG_UNIT.repeat(C.LIB_MSG_REPEAT);
+            const st = phasm.encode(cover, msg, C.LIB_PASS, 1);
+            pin('PIN_ENCODE_LIB_CASE', sha(st));
+            if (phasm.decode(st, C.LIB_PASS) !== msg) throw new Error('round trip');
+          });
+          check('Deep Cover encode', () => {
+            if (!(phasm.capacity_si(dc, px, w, h) > phasm.capacity(dc, 1))) throw new Error('exact side information not recognised');
+            phasm.__test_set_deterministic_seed(BigInt(C.SEED));
+            const msg = shaChainHex(C.MSG_DEEP_SEED, C.CHAIN_BLOCKS_DEEP);
+            const st = phasm.encode_si(dc, px, w, h, msg, C.PASS);
+            pin('PIN_ENCODE_DEEP_COVER', sha(st));
+            if (phasm.decode(st, C.PASS) !== msg) throw new Error('round trip');
+          });
+
+          console.log('');
+          console.log(`test result: ${failed === 0 ? 'ok' : 'FAILED'}. ${passed} passed; ${failed} failed`);
+          if (failed > 0) process.exit(1);
+          NODEJS
+          } 2>&1 | tee "pins-${TARGET}.log"
+
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pins-wasm32-unknown-unknown-${{ matrix.variant }}
+          path: pins-wasm32-unknown-unknown-${{ matrix.variant }}.log
+          if-no-files-found: error
+
+  summary:
+    name: paper summary
+    needs: [native, wasm]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pins-*
+          path: logs/
+
+      - name: Build the summary table
+        shell: bash
+        env:
+          RUN_ID: ${{ github.run_id }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          NATIVE: ${{ needs.native.result }}
+          WASM: ${{ needs.wasm.result }}
+        run: |
+          set -eo pipefail
+          python3 - <<'PY' | tee summary.md
+          import glob, os, re
+
+          env = os.environ
+          print("# Phasm paper v3.1: bit-exact pins of the image embedding\n")
+          print(f"Run {env['RUN_ID']}, ref `{env['REF_NAME']}`, commit `{env['SHA']}`.")
+          print(f"Jobs: native {env['NATIVE']}, wasm {env['WASM']}.\n")
+
+          pin_re = re.compile(r"PIN ([A-Z0-9_]+) ([0-9a-f]{64})")
+          platforms, values = [], {}
+          for d in sorted(glob.glob("logs/pins-*")):
+              plat = os.path.basename(d)[len("pins-"):]
+              rustc, results = "", []
+              for f in sorted(glob.glob(os.path.join(d, "*.log"))):
+                  tag = ""
+                  for line in open(f, encoding="utf-8", errors="replace"):
+                      line = line.rstrip("\r\n")
+                      if line.startswith("RUSTC ") and not rustc:
+                          rustc = line[len("RUSTC "):]
+                      if line.startswith("== "):
+                          # Native logs: tag each pin with the feature set.
+                          tag = "default" if "default features" in line else "parallel" if "parallel" in line else ""
+                      if line.startswith("test result: "):
+                          results.append(re.sub(r"; \d+ measured.*", "", line[len("test result: "):]))
+                      # search, not match: with --nocapture a test's first
+                      # line follows "test <name> ... ".
+                      for m in pin_re.finditer(line):
+                          where = f"{plat} ({tag})" if tag else plat
+                          seen = values.setdefault(m[1], {}).setdefault(m[2], [])
+                          if where not in seen:
+                              seen.append(where)
+              platforms.append((plat, rustc, "; ".join(results)))
+
+          print("| platform | toolchain | test results |")
+          print("|---|---|---|")
+          for plat, rustc, results in platforms:
+              print(f"| `{plat}` | {rustc} | {results} |")
+          print("\n## Pin values (`tests/paper_pins.rs`)\n")
+          print("Each value with the platforms (native: feature set) that computed it.\n")
+          print("| pin | value | computed by |")
+          print("|---|---|---|")
+          for name in sorted(values):
+              flag = " **DIFFERS**" if len(values[name]) > 1 else ""
+              for value, where in values[name].items():
+                  print(f"| {name}{flag} | `{value}` | {', '.join(where)} |")
+          PY
+
+      - name: Upload the summary
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-summary
+          path: |
+            logs/
+            summary.md
+          if-no-files-found: error
