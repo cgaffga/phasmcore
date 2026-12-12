@@ -1,84 +1,83 @@
-# Phasm paper reproducibility image (W5).
+# Reproduction image for the Phasm paper (paper v3.1).
 #
-# Builds the runtime environment for reproducing every number in the
-# Phasm Ghost arXiv paper:
-#   - Rust 1.93.1 (pinned via rust-toolchain.toml) + phasm CLI binary
-#     built image-stego-only (patent safety, see PATENT SAFETY block below)
-#   - Python 3.12 + uv-managed venv from eval/pyproject.toml + eval/uv.lock
-#     (PyTorch 2.x CPU, conseal, jpeglib, xgboost, scipy, Pillow, ...)
-#   - System tooling: libjpeg-dev, p7zip-full (for BOSSbase 1.01.7z),
-#     build-essential, git, curl
+# Purpose: regenerate the paper's stego images byte for byte with the phasm
+# command-line tool, and run its evaluation scripts (eval/: dataset
+# preparation, detectors, statistics). The image holds:
+#   - Rust at the version rust-toolchain.toml pins (1.99.1) and the phasm CLI,
+#     built from this tree with `cargo build --release -p phasm-cli --locked`
+#     (default features: image steganography only, see PATENT SAFETY below);
+#   - a build gate: the bit-exact pin tests tests/paper_pins.rs (the current
+#     embedding) and tests/cross_platform.rs (deterministic math, PRNG), with
+#     and without the `parallel` feature the CLI uses. A build whose pins
+#     differ fails;
+#   - Python 3.12 with the locked evaluation environment (eval/pyproject.toml,
+#     eval/uv.lock, `uv sync --frozen`): PyTorch (CPU), conseal, jpeglib,
+#     scikit-learn, xgboost, scipy, Pillow and the rest of the lock;
+#   - p7zip, to unpack the BOSSbase 1.01 archive;
+#   - PHASM_DETERMINISTIC_SEED=2026, the paper's fixed salt and nonce (see the
+#     end of this file).
 #
-# Datasets (BOSSbase, ALASKA-II) are NOT baked into the image. They are
-# fetched on first repro run via prep/download_*.py (or manually per
-# eval/REPRO_DATASETS.md) into a host-mounted volume.
+# Not in the image: datasets (BOSSbase, ALASKA-2; eval/REPRO_DATASETS.md),
+# cover and stego sets, model checkpoints. Mount them from the host.
 #
-# Build context = phasmcore root:
-#   docker build -f eval/Dockerfile -t phasm-repro:v1.0 .
+# Build context = the root of the phasmcore repository:
+#   docker buildx build --platform linux/amd64 -f eval/Dockerfile \
+#     -t phasm-repro:paper-v3.1 --load .
 #
-# Run interactively with a host data dir mounted:
-#   docker run --rm -it \
-#     -v "$PWD/data:/work/eval/data" \
-#     -v "$PWD/runs:/work/eval/runs" \
-#     phasm-repro:v1.0
+# Run with a host data directory:
+#   docker run --rm -it -v "$PWD/data:/work/eval/data" phasm-repro:paper-v3.1
 #
 # Inside the container:
-#   phasm --version                              # CLI smoke test
-#   cargo test --release --test cross_platform   # re-verify §6.6 bit-exact
-#   cd eval && uv run python scripts/run_e10_shadow_pe.py
-#
-# Image size: ~5-7 GB (Rust toolchain ~2 GB + PyTorch CPU + Python deps
-# ~3 GB + source ~50 MB). NO datasets, NO model checkpoints, NO stegos.
+#   phasm --version
+#   cargo test --release --locked --test paper_pins   # re-run the pins
+#   cd eval && python scripts/<script>.py             # the eval venv is on PATH
 
 # ===========================================================
-# PATENT SAFETY — Via LA AVC obligations
+# PATENT SAFETY (H.264, Via LA AVC pool)
 # ===========================================================
-# The phasm CLI in this image is built with default features only —
-# the SAME invocation cargo-dist uses for the public GitHub-release
-# binary. ALL H.264 code paths — pure-Rust encoder, CABAC stego, the
-# Baseline CAVLC parser/walker, OpenH264 FFI — are gated behind opt-in
-# Cargo features (`video`, `h264-encoder`, `cabac-stego`,
-# `h264-encoder`) and are OFF in this image.
+# The phasm CLI in this image is built with default features only, like the
+# published release binary. Every video code path (H.264 and AV1 stego, the
+# OpenH264, dav1d and libaom bindings, the rav1e encoder) sits behind opt-in
+# Cargo features (`video`, `h264-decoder`, `h264-encoder`, `av1-decoder`,
+# `av1-encoder`, `photo-encoder`), all off here. The build below checks that
+# no codec binding is in the CLI's dependency tree and that the CLI has no
+# video subcommand.
 #
-# v0.2.9 (2026-05-19) tightened the posture: the `video` feature is
-# now opt-in at the CLI level. Default `cargo build -p phasm-cli`
-# compiles zero H.264 code, links zero H.264 dependencies (no
-# memmap2 from phasm-core's `video`, no `core-openh264-sys`), and
-# the binary's `phasm --help` does not list `video-encode` /
-# `video-capacity` subcommands. Verify with `cargo tree -p phasm-cli`
-# (post-build) — phasm-core appears, openh264-sys does not.
-#
-# DO NOT add `--features video`, `--features h264-encoder`,
-# `--features cabac-stego`, or `--features h264-encoder` to the
-# cargo build invocation below. If video stego repro is ever needed
-# in v2, build from the monorepo with explicit feature flags — not
-# from this image.
+# DO NOT add any of these features to the cargo commands below: the image
+# must not contain an H.264 encoder. Video reproduction, if ever needed, is
+# built from source with explicit features, not in this image.
 # ===========================================================
 
-# Pin to linux/amd64 — most reviewers run x86_64, and several Python deps
-# (notably jpeglib) only ship x86_64 manylinux wheels. On Apple Silicon
-# the build runs under Rosetta emulation; slower but functional.
-FROM --platform=linux/amd64 python:3.12-slim-bookworm
+# linux/amd64: most readers run x86_64, and it is the platform of the CI
+# runners. On Apple silicon the build runs under emulation (Rosetta).
+# Python 3.12.11 is the version the paper's evaluation ran on.
+FROM --platform=linux/amd64 python:3.12.11-slim-bookworm
 
 LABEL org.opencontainers.image.title="phasm-repro"
-LABEL org.opencontainers.image.description="Phasm Ghost arXiv paper reproducibility (image stego only)"
-LABEL org.opencontainers.image.licenses="Apache-2.0"
+LABEL org.opencontainers.image.description="Phasm paper reproduction: the phasm CLI (image steganography only) and the evaluation environment"
+LABEL org.opencontainers.image.licenses="GPL-3.0-only"
 LABEL org.opencontainers.image.source="https://github.com/cgaffga/phasmcore"
+
+# bash with pipefail for every RUN: a failing command inside a pipeline fails
+# the build.
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    CARGO_TERM_COLOR=always
+    CARGO_TERM_COLOR=never
 
 # ----------------------------------------------------------------
-# System dependencies
+# System packages
 # ----------------------------------------------------------------
-# libjpeg-dev:   Pillow + Rust jpeg crates link against it
-# p7zip-full:    extracts BOSSbase_1.01.7z (the canonical 1.3 GB archive)
-# build-essential / pkg-config:  native extension builds (PyTorch, scipy)
-# git / curl / ca-certificates:  rustup + uv installers, optional repo cloning
+# build-essential, pkg-config: C compiler and linker for Rust build scripts
+#                              and any Python package built from source
+# libjpeg-dev:                 headers for a Pillow source build (the locked
+#                              wheels bundle their own libjpeg-turbo)
+# p7zip-full:                  unpacks BOSSbase_1.01.7z
+# ca-certificates, curl, git:  rustup installer, optional repository clones
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
         ca-certificates \
@@ -90,104 +89,107 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # ----------------------------------------------------------------
-# Rust toolchain (rustup) — honors rust-toolchain.toml at WORKDIR
+# Rust: rustup without a default toolchain; rust-toolchain.toml picks it
 # ----------------------------------------------------------------
-# Install rustup but DON'T pre-pick a channel; rust-toolchain.toml
-# (copied below) will trigger the correct 1.93.1 download on first
-# `cargo` invocation. Pinning happens in the project, not the image.
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     | sh -s -- -y --default-toolchain none --profile minimal
 ENV PATH="/root/.cargo/bin:${PATH}"
 
-# ----------------------------------------------------------------
-# uv (Astral) — fast Python package + venv manager
-# ----------------------------------------------------------------
-# Pins lockfile via `uv sync --frozen` below.
-RUN curl -LsSf https://astral.sh/uv/install.sh | sh
-ENV PATH="/root/.local/bin:${PATH}"
-
 WORKDIR /work
 
-# ----------------------------------------------------------------
-# Rust source — copy before src/ so the toolchain pin takes effect
-# before any cargo invocation
-# ----------------------------------------------------------------
+# The toolchain pin first, so the toolchain download is its own cached layer
+# (and an unsatisfiable pin fails here, not halfway through the build).
 COPY rust-toolchain.toml ./
-COPY Cargo.toml Cargo.lock ./
-COPY src/ ./src/
-COPY tests/ ./tests/
-COPY cli/ ./cli/
-COPY examples/ ./examples/
-COPY test-vectors/ ./test-vectors/
-# openh264-sys is a phasm-core workspace member, so cargo needs its
-# Cargo.toml to parse the workspace even when we build only -p phasm-cli.
-# We deliberately do NOT copy vendor/phasm-openh264/ — openh264-sys's
-# build.rs has a graceful stub-compile fallback when the submodule is
-# absent, which is the same posture a reviewer fresh-cloning phasmcore
-# sees (phasmcore intentionally does not mirror vendor/).
-COPY openh264-sys/ ./openh264-sys/
-
-# Trigger toolchain download via a no-op (gives clearer error if pin
-# is unsatisfiable than discovering it during the build below).
 RUN cargo --version && rustc --version
 
 # ----------------------------------------------------------------
-# Build phasm CLI — DEFAULT FEATURES ONLY.
+# Rust sources
 # ----------------------------------------------------------------
-# Same invocation as cargo-dist's GitHub-release CLI build. With v0.2.9
-# the resulting binary is *strictly* image-stego-only: zero H.264 code
-# compiled in, no `video-encode` / `video-capacity` subcommands in
-# `phasm --help`, no `core-openh264-sys` linkage.
-#
-# DO NOT add `--features video`, `--features h264-encoder`,
-# `--features cabac-stego`, or `--features h264-encoder` here — any
-# of those would re-introduce H.264 code and diverge from the public
-# cargo-dist GitHub-release binary.
-RUN cargo build --release -p phasm-cli && \
-    cp target/release/phasm /usr/local/bin/phasm && \
-    phasm --version
+COPY Cargo.toml Cargo.lock LICENSE THIRD_PARTY_LICENSES README.md BUILDING.md ./
+COPY src/ ./src/
+COPY cli/ ./cli/
+COPY examples/ ./examples/
+COPY tests/ ./tests/
+COPY test-vectors/ ./test-vectors/
+# The other workspace members (Cargo.toml [workspace] members). The CLI does
+# not build them (their features are off), but cargo reads their manifests to
+# load the workspace. Their C sources (the vendor/ submodules) are not needed
+# and not copied.
+COPY openh264-sys/ ./openh264-sys/
+COPY dav1d-sys/ ./dav1d-sys/
+COPY aom-sys/ ./aom-sys/
 
 # ----------------------------------------------------------------
-# Python eval/ environment
+# The phasm CLI: DEFAULT FEATURES ONLY (see PATENT SAFETY)
 # ----------------------------------------------------------------
-# Copy lockfile + README first (hatchling validates readme path during
-# the editable build of phasm-eval). Cache `uv sync` between source-only
-# changes.
+RUN cargo build --release --locked -p phasm-cli \
+    && install -m 0755 target/release/phasm /usr/local/bin/phasm \
+    && phasm --version
+
+# Patent-safety check: no codec binding or AV1 encoder in the CLI's
+# dependency tree, no video subcommand in the CLI.
+RUN cargo tree --locked -p phasm-cli -e normal --prefix none > /tmp/cli-deps.txt \
+    && if grep -E '^(core-(openh264|dav1d|aom)-sys|rav1e) ' /tmp/cli-deps.txt; then \
+           echo "ERROR: a video codec is in the CLI build" >&2; exit 1; fi \
+    && phasm --help > /tmp/cli-help.txt \
+    && if grep -E '^ *video-' /tmp/cli-help.txt; then \
+           echo "ERROR: the CLI has video subcommands" >&2; exit 1; fi \
+    && rm /tmp/cli-deps.txt /tmp/cli-help.txt
+
+# ----------------------------------------------------------------
+# Build gate: the bit-exact pins
+# ----------------------------------------------------------------
+# tests/paper_pins.rs pins the current embedding (costs, keyed order, codes,
+# trellis, cover writer, full encodes); tests/cross_platform.rs pins the
+# deterministic math and the PRNG. Run without and with `parallel` (the CLI
+# above is built with it). Any failing pin fails the build.
+RUN cargo test --release --locked --test paper_pins --test cross_platform \
+    && cargo test --release --locked --features parallel --test paper_pins --test cross_platform
+
+# ----------------------------------------------------------------
+# Python evaluation environment
+# ----------------------------------------------------------------
+# uv at the version that wrote eval/uv.lock, from Astral's image. The
+# interpreter is the image's Python (no download).
+COPY --from=ghcr.io/astral-sh/uv:0.8.22 /uv /uvx /usr/local/bin/
+ENV UV_PYTHON_DOWNLOADS=never \
+    UV_PYTHON_PREFERENCE=only-system \
+    UV_LINK_MODE=copy
+
+# Dependencies first (cached between source changes), then the project.
+# Extra `classifier` = scikit-learn and xgboost. Not installed: the `notebook`
+# and `tf-inference` extras and the dev group.
 COPY eval/pyproject.toml eval/uv.lock eval/README.md ./eval/
-# Install the [classifier] extra (scikit-learn + xgboost) — needed for
-# §6.4 Phase 4 stat-aware attack reproduction. Skip [notebook] (jupyterlab,
-# not needed for paper repro) and [tf-inference] (tensorflow, only for
-# aletheia interop which is not in v1 repro scope).
-RUN cd eval && uv sync --frozen --no-dev --extra classifier
+RUN cd eval && uv sync --frozen --no-dev --extra classifier --no-install-project
 
-# Now copy the rest of eval/ (sources change more often than deps)
 COPY eval/scripts/   ./eval/scripts/
 COPY eval/detectors/ ./eval/detectors/
 COPY eval/prep/      ./eval/prep/
-COPY eval/.gitignore ./eval/
+COPY eval/REPRO_DATASETS.md eval/.gitignore ./eval/
 COPY eval/runs/REPRO.md ./eval/runs/REPRO.md
 COPY eval/bin/MANIFEST.md ./eval/bin/MANIFEST.md
+RUN cd eval && uv sync --frozen --no-dev --extra classifier
 
-# Smoke-test the Python env (import the heavy deps so any cold-start
-# import error surfaces during image build, not on reviewer's first
-# `docker run`).
-RUN cd eval && uv run python -c \
-    "import torch, torchvision, numpy, scipy, PIL, xgboost, conseal, jpeglib; \
-     print(f'torch {torch.__version__}, numpy {numpy.__version__}, conseal {conseal.__version__}')"
+# The eval venv is the default Python; `uv run` uses it as it is.
+ENV VIRTUAL_ENV=/work/eval/.venv \
+    PATH="/work/eval/.venv/bin:${PATH}" \
+    UV_NO_SYNC=1
 
-# ----------------------------------------------------------------
-# Bit-exact CI smoke test — verifies the build is consistent with
-# the §6.6 reproducibility claim. Optional; runs in ~5 s.
-# ----------------------------------------------------------------
-# NB: do NOT pipe to `tail` directly — a pipeline's exit status is the LAST
-# command's (tail=0), which masks a cargo-test FAILURE and lets the build go
-# green on a broken bit-exact test. Capture to a file and propagate the real
-# exit code (tail only the tail on failure, for a readable build log).
-RUN cargo test --release --test cross_platform > /tmp/cross_platform.log 2>&1 \
-    || { echo "=== cross_platform bit-exact test FAILED ==="; tail -40 /tmp/cross_platform.log; exit 1; }
+# Import the heavy packages, so that a broken environment fails the build.
+RUN python -c "import importlib.metadata as md, torch, torchvision, numpy, scipy, sklearn, xgboost, PIL, conseal, jpeglib; \
+print(', '.join(f'{p} {md.version(p)}' for p in ('torch', 'torchvision', 'numpy', 'scipy', 'scikit-learn', \
+'xgboost', 'pillow', 'conseal', 'jpeglib')))"
 
 # ----------------------------------------------------------------
-# Default: drop into bash so reviewers can run interactively.
+# The paper's deterministic encodes
 # ----------------------------------------------------------------
+# Every encode of the paper ran with PHASM_DETERMINISTIC_SEED=2026, which
+# fixes the salt and the nonce, so the same cover, message and passphrase
+# give the same bytes. With it set, `phasm encode` here regenerates the
+# paper's stego images byte for byte. It also gives every encode the same
+# salt and nonce: this image is for reproduction only, never for hiding real
+# messages.
+ENV PHASM_DETERMINISTIC_SEED=2026
+
+# A plain (non-login) shell: a login shell would reset PATH from /etc/profile.
 ENTRYPOINT ["/bin/bash"]
-CMD ["-l"]

@@ -1,0 +1,76 @@
+diff -ruN /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl/src/cli/src/encode.rs /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl2/src/cli/src/encode.rs
+--- /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl/src/cli/src/encode.rs	2026-11-06 16:18:30
++++ /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl2/src/cli/src/encode.rs	2026-11-20 10:26:55
+@@ -160,6 +160,12 @@
+     let prepared = prepare_image(
+         &args.image, mode, args.qf, args.resize, args.optimize, args.full_res, args.armor_preset,
+     )?;
++    // Eval knob (paper campaign M2; not production code): PHASM_EVAL_DUMP_COVER=<path> writes
++    // the cover JPEG this encode would embed into and exits without embedding.
++    if let Ok(p) = std::env::var("PHASM_EVAL_DUMP_COVER") {
++        std::fs::write(&p, &prepared.jpeg_bytes).map_err(CliError::Io)?;
++        std::process::exit(0);
++    }
+     // Deep Cover is side-informed Ghost; Armor ignores the raw pixels. Core
+     // drops the side information for pixels that are a decoded JPEG on the
+     // cover's grid (e.g. a PNG saved from a JPEG at the same size).
+diff -ruN /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl/src/examples/guard_count.rs /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl2/src/examples/guard_count.rs
+--- /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl/src/examples/guard_count.rs	1970-01-01 01:00:00
++++ /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl2/src/examples/guard_count.rs	2026-11-20 10:29:54
+@@ -0,0 +1,41 @@
++// Paper campaign M2 (eval only, not production code): how often core's decoded-JPEG guard fires.
++// Usage: guard_count <dir with .pgm files>   (8-bit binary PGM, gray expanded to RGB as the CLI does)
++// Prints one line per firing image and a summary "fired <k> of <n>". Run WITHOUT PHASM_EVAL_NOGUARD.
++
++use std::path::Path;
++
++fn read_pgm(path: &Path) -> (Vec<u8>, u32, u32) {
++    let data = std::fs::read(path).expect("read input");
++    let mut fields = Vec::new();
++    let mut i = 0;
++    while fields.len() < 4 {
++        while data[i].is_ascii_whitespace() { i += 1; }
++        if data[i] == b'#' { while data[i] != b'\n' { i += 1; } continue; }
++        let s = i;
++        while !data[i].is_ascii_whitespace() { i += 1; }
++        fields.push(String::from_utf8_lossy(&data[s..i]).to_string());
++    }
++    i += 1;
++    assert_eq!(fields[0], "P5", "binary PGM only");
++    assert_eq!(fields[3], "255", "8-bit PGM only");
++    let (w, h): (u32, u32) = (fields[1].parse().unwrap(), fields[2].parse().unwrap());
++    let rgb = data[i..i + (w * h) as usize].iter().flat_map(|&g| [g, g, g]).collect();
++    (rgb, w, h)
++}
++
++fn main() {
++    assert!(std::env::var_os("PHASM_EVAL_NOGUARD").is_none(), "unset PHASM_EVAL_NOGUARD");
++    let dir = std::env::args().nth(1).expect("usage: guard_count <dir>");
++    let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path())
++        .filter(|p| p.extension().is_some_and(|x| x == "pgm")).collect();
++    files.sort();
++    let mut fired = 0;
++    for f in &files {
++        let (rgb, w, h) = read_pgm(f);
++        if phasm_core::is_aligned_jpeg_decode(&rgb, w, h) {
++            fired += 1;
++            println!("fired {}", f.file_stem().unwrap().to_string_lossy());
++        }
++    }
++    println!("fired {} of {} ({})", fired, files.len(), dir);
++}
+diff -ruN /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl/src/src/codec/jpeg/history.rs /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl2/src/src/codec/jpeg/history.rs
+--- /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl/src/src/codec/jpeg/history.rs	2026-11-06 16:18:30
++++ /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl2/src/src/codec/jpeg/history.rs	2026-11-20 10:26:55
+@@ -213,6 +213,11 @@
+ 
+ /// [`grid_evidence`]`(..).is_decoded_jpeg()`.
+ pub fn is_aligned_jpeg_decode(rgb: &[u8], width: u32, height: u32) -> bool {
++    // Eval knob (paper campaign M2, guard block arm 2; not production code):
++    // PHASM_EVAL_NOGUARD=1 turns the decoded-JPEG guard off for every caller.
++    if std::env::var("PHASM_EVAL_NOGUARD").as_deref() == Ok("1") {
++        return false;
++    }
+     grid_evidence(rgb, width, height).is_decoded_jpeg()
+ }
+ 

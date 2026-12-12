@@ -1,0 +1,11 @@
+[package]
+name = "idct_parity"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+# The v0.6.0 tag: `git archive v0.6.0 | tar -x -C <campaign>/p1/src` (see the run README).
+phasm-core = { path = "../../p1/src" }
+
+[workspace]

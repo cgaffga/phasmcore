@@ -1,0 +1,114 @@
+diff -ru /Volumes/EXTDISK/tmp/phasm-marketing/campaign/p1/src/src/stego/cost/uniward.rs /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl/src/src/stego/cost/uniward.rs
+--- /Volumes/EXTDISK/tmp/phasm-marketing/campaign/p1/src/src/stego/cost/uniward.rs	2026-11-06 17:18:30
++++ /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl/src/src/stego/cost/uniward.rs	2026-11-09 16:33:34
+@@ -454,6 +454,17 @@
+     })
+ }
+ 
++/// Campaign ablation knob: 0 = unrounded (release), 1 = rounded, 2 = rounded + clamped.
++#[cfg(not(target_arch = "wasm32"))]
++fn rounded_costs() -> u8 {
++    static R: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
++    *R.get_or_init(|| match std::env::var("PHASM_V31_ROUNDED").ok().as_deref() {
++        None => 0,
++        Some("clamp") => 2,
++        Some(_) => 1,
++    })
++}
++
+ /// The cost function's decompression of one block: dequantize and the 2-D
+ /// IDCT in f64, **not rounded and not clamped** (`idct2` of the dequantized
+ /// block, + 128). Rounded pixels (the integer IDCT a decoder uses) put ±½ of
+@@ -467,6 +478,26 @@
+ /// every platform.
+ #[inline]
+ fn idct_block(block: &[i16], qt: &[u16; 64]) -> [f64; 64] {
++    // Campaign ablation knob (paper M7 / D13; NOT production code): costs on the
++    // rounded integer IDCT. PHASM_V31_ROUNDED=1: rounded, not clamped (as core 0.5);
++    // PHASM_V31_ROUNDED=clamp: rounded and clamped to [0, 255], the 8-bit pixels the
++    // authors' J_UNIWARD.m reads with imread.
++    #[cfg(not(target_arch = "wasm32"))]
++    match rounded_costs() {
++        1 => {
++            let q: [i16; 64] = block.try_into().unwrap();
++            return crate::codec::jpeg::pixels_aan::aan_idct_block(&q, qt);
++        }
++        2 => {
++            let q: [i16; 64] = block.try_into().unwrap();
++            let mut p = crate::codec::jpeg::pixels_aan::aan_idct_block(&q, qt);
++            for x in p.iter_mut() {
++                *x = x.clamp(0.0, 255.0);
++            }
++            return p;
++        }
++        _ => {}
++    }
+     let t = idct_basis();
+     // Column pass: tmp[y][u] = Σ_v f[v][u] · T[v][y] over the non-zero f.
+     let mut tmp = [[0.0f64; 8]; 8];
+diff -ru /Volumes/EXTDISK/tmp/phasm-marketing/campaign/p1/src/src/stego/ghost/v31.rs /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl/src/src/stego/ghost/v31.rs
+--- /Volumes/EXTDISK/tmp/phasm-marketing/campaign/p1/src/src/stego/ghost/v31.rs	2026-11-06 17:18:30
++++ /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl/src/src/stego/ghost/v31.rs	2026-11-09 16:33:34
+@@ -151,7 +151,7 @@
+     /// `None` if `m == 0` or `m > n`.
+     pub fn new(n: usize, m: usize) -> Option<Self> {
+         let head_w = choose_w(n, m)?;
+-        let head = HEADER_BLOCKS.min(m);
++        let head = if exp_knob("PHASM_V31_NOMIX").is_some() { m } else { HEADER_BLOCKS.min(m) };
+         let rest_n = n - head * head_w;
+         let short_w = if m > head { rest_n / (m - head) } else { 0 };
+         Some(Self { m, head, head_w, rest_n, short_w })
+@@ -235,6 +235,9 @@
+     /// `s` of coefficient `fi` (0 or 1).
+     #[inline]
+     pub fn get(&self, fi: u32) -> i16 {
++        if exp_nopair() {
++            return 0;
++        }
+         ((self.words[fi as usize >> 6] >> (fi & 63)) & 1) as i16
+     }
+ }
+@@ -244,6 +247,32 @@
+     (c & 1) as u8
+ }
+ 
++/// Campaign ablation knobs (paper M7; NOT production code, encoder only; the
++/// release decoder does not know them). Ported from
++/// eval/runs/2026-11-03-ghost-v31/knobs/v31_with_knobs.rs onto the v0.6.0 tag.
++#[cfg(not(target_arch = "wasm32"))]
++pub(crate) fn exp_knob(name: &str) -> Option<String> {
++    static K: std::sync::OnceLock<[Option<String>; 3]> = std::sync::OnceLock::new();
++    let k = K.get_or_init(|| {
++        ["PHASM_V31_NOMIX", "PHASM_V31_SPLIT", "PHASM_V31_NOPAIR"].map(|n| std::env::var(n).ok())
++    });
++    match name {
++        "PHASM_V31_NOMIX" => k[0].clone(),
++        "PHASM_V31_SPLIT" => k[1].clone(),
++        _ => k[2].clone(),
++    }
++}
++#[cfg(target_arch = "wasm32")]
++pub(crate) fn exp_knob(_name: &str) -> Option<String> {
++    None
++}
++/// `PHASM_V31_NOPAIR` (cached; hot path).
++#[inline]
++fn exp_nopair() -> bool {
++    static K: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *K.get_or_init(|| exp_knob("PHASM_V31_NOPAIR").is_some())
++}
++
+ /// Bit plane 2 of a coefficient value `c` with pair bit `s`: `⌊(c + s)/2⌋ mod 2`.
+ #[inline]
+ pub fn plane2(c: i16, s: i16) -> u8 {
+@@ -576,6 +605,10 @@
+ /// directional signature only while the pair structure was fixed (v3); with
+ /// keyed pairs ([`PairKey`]) it has none.
+ pub fn layer_split(c: usize) -> (usize, usize) {
++    if let Some(r) = exp_knob("PHASM_V31_SPLIT").and_then(|v| v.parse::<f64>().ok()) {
++        let m2 = ((c as f64) * r).round() as usize;
++        return (c - m2, m2);
++    }
+     (c - c / 2, c / 2)
+ }
+ 

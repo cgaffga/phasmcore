@@ -1438,7 +1438,7 @@ def tab_t3() -> None:
     head = [f"\\begin{{tabular}}{{{cols}}}", r"\toprule",
             r" & & \multicolumn{4}{c}{\phasm{}} & \multicolumn{3}{c}{$\Delta$AUC, \phasm{} $-$ comparison$^{b}$} \\",
             r"\cmidrule(lr){3-6}\cmidrule(l){7-9}",
-            r"Detector & $p$ & AUC [95\,\% CI] & \PE{} & TPR$_{10^{-2}}$ & TPR$_{10^{-3}}$ & published J-UNIWARD & J-UNIWARD, \phasm{} costs & UERD \\",
+            r"Detector & $p$ & AUC [95\,\%] & \PE{} & TPR$_{10^{-2}}$ & TPR$_{10^{-3}}$ & published J-UNIWARD & J-UNIWARD, \phasm{} costs & UERD \\",
             r"\midrule"]
 
     def xgb_block(label: str, srcmap: dict, row: str, foot: str):
@@ -1538,7 +1538,7 @@ def tab_t3() -> None:
     body = head + rows + [r"\bottomrule", r"\end{tabular}"]
     notes = [
         r"BOSSbase 1.01, 512$\times$512 gray, QF\,75. $p$: frame bits per non-zero AC coefficient. AUC: 0.5 = chance. "
-        r"\PE{}: minimum error over thresholds on the test fold (biased low; null floor NULLFLOOR, NULLTWO at $p = 0.02$). "
+        r"\PE{}: mean of the false-alarm and missed-detection rates at the best threshold on the test fold (biased low; null floor NULLFLOOR, NULLTWO at $p = 0.02$). "
         r"TPR$_{10^{-k}}$: detection rate at false-alarm rate $10^{-k}$. --: arm not run.",
         r"$^{b}$Positive: \phasm{} is the more detectable. Feature detectors: mean over 5 folds $\times$ 3 seeds with the "
         r"Nadeau--Bengio 95\,\% interval; all arms paired on the same images; FLD-ensemble rows fitted at one $d_{\mathrm{sub}}$ "
@@ -1639,7 +1639,7 @@ def tab_t4() -> None:
 
     # (d) SRNet cross-check
     sm2 = "srnet/srnet_m2_stats.json"
-    body = [r"\begin{tabular}{@{}lc@{}}", r"\toprule", r"Comparison & $\Delta$AUC [95\,\% CI] \\", r"\midrule"]
+    body = [r"\begin{tabular}{@{}lc@{}}", r"\toprule", r"Comparison & $\Delta$AUC [95\,\%] \\", r"\midrule"]
     for key, lab in (("q75_Xp0500_vs_Np0500", "QF\\,75, exact SI $-$ plain, 0.05"), ("q75_Xp1000_vs_Np1000", "QF\\,75, exact SI $-$ plain, 0.10"),
                      ("q75_Xp2000_vs_Np2000", "QF\\,75, exact SI $-$ plain, 0.20"), ("q92_Xp2000_vs_Np2000", "QF\\,92, exact SI $-$ plain, 0.20"),
                      ("q75_Xp2500_vs_Np2000", "QF\\,75, exact SI 0.25 $-$ plain 0.20"), ("q92_Xp2500_vs_Np2000", "QF\\,92, exact SI 0.25 $-$ plain 0.20")):
@@ -1749,7 +1749,7 @@ def tab_t5() -> None:
 
 def tab_t6() -> None:
     body = [r"\begin{tabular}{@{}llcccccc@{}}", r"\toprule",
-            r"Detector & $p$ & AUC [95\,\% CI] & \PE{} & TPR$_{10^{-2}}$ & $\Delta$AUC J-UNIWARD$^{a}$ & share closed$^{b}$ & rest$^{b}$ \\",
+            r"Detector & $p$ & AUC [95\,\%] & \PE{} & TPR$_{10^{-2}}$ & $\Delta$AUC J-UNIWARD$^{a}$ & share closed$^{b}$ & rest$^{b}$ \\",
             r"\midrule"]
     for di, (det, lab) in enumerate((("dctr", "DCTR"), ("gfr", "GFR"), ("dctrgfr", "DCTR+GFR"))):
         codes = ("p0500", "p1000", "p2000", "p4000") if det != "dctrgfr" else ("p0500", "p1000", "p2000")
@@ -1836,13 +1836,15 @@ def tab_t10() -> None:
              cell(lambda key=key: f"{count(tot('nomask-' + key, 'with_tell'))} ({pct(tot('nomask-' + key, 'with_tell') / tot('nomask-' + key, 'images'), 1)})", "VI-M9-01")]
         body.append(" & ".join(c) + r" \\")
     body += [r"\bottomrule", r"\end{tabular}"]
-    ph = cell(lambda: "{} changed dummy coefficients in {} phone-photo stego images; {} of {} phone photos have dummy blocks, {} with content there".format(
+    ph = cell(lambda: "{} changed dummy coefficients in {} stego images; {} of the {} photos have dummy blocks, {} with content there".format(
         count(sum(v["dummy_coeffs_changed"] for v in J(m9, "VI-M9-01", "m9a_m6").values())),
         count(sum(v["images"] for v in J(m9, "VI-M9-01", "m9a_m6").values())),
         count(J(m9, "VI-M9-02", "m9a_m6", "A_comfort", "with_dummy_blocks")), count(J(m9, "VI-M9-02", "m9a_m6", "A_comfort", "images")),
         count(J(m9, "VI-M9-02", "m9a_m6", "A_comfort", "cover_dummy_ac_nonzero_images"))), "VI-M9-01")
-    notes = [r"Images with at least one changed dummy (MCU-padding) luminance block. Covers: colour 4:2:0 1000$\times$740 QF\,92 from "
-             r"\phasm{}'s writer (photo crops and synthetic smooth covers). Phone photos: " + ph + "."]
+    # verifier correction 2026-12-12: "dummy (padding)" read as the edge-block padding, which IS broken
+    notes = [r"Images with at least one changed dummy luminance block (a block that only fills the grid to whole minimum "
+             r"coded units; not the edge-block padding). Covers: colour 4:2:0 1000$\times$740 QF\,92 from "
+             r"\phasm{}'s writer (photo crops and synthetic smooth covers). Camera JPEGs: " + ph + "."]
     write_tab("tab_t10a_dummy.tex", body, notes)
 
     body = [r"\begin{tabular}{@{}lcc@{}}", r"\toprule", r"Embedding, $p$ & stego above its cover & AUC [95\,\% CI] \\", r"\midrule"]
@@ -1861,7 +1863,7 @@ def tab_t10() -> None:
     hd = lambda a, b: f"\\begin{{tabular}}[b]{{@{{}}c@{{}}}}{a}\\\\{b}\\end{{tabular}}"  # noqa: E731
     body = [r"\begin{tabular}{@{}lcccc@{}}", r"\toprule",
             f"Stego, cover & images & {hd('segments', 'identical')} & {hd('trailer', 'dropped')} & {hd('Huffman', 'rebuilt')} \\\\", r"\midrule"]
-    for key, lab in (("m6-A_comfort", "comfort, phone JPEG"), ("m6-A_max", "max, phone JPEG"),
+    for key, lab in (("m6-A_comfort", "comfort, camera JPEG"), ("m6-A_max", "max, camera JPEG"),
                      ("m6-B_comfort", "comfort, writer$^{a}$"), ("m6-B_max", "max, writer$^{a}$"),
                      ("m9-plain_p2000", "plain 0.20, writer"), ("m9-si_p2000", "exact SI 0.20, writer"),
                      ("m9-sh3_p2000", "3 shadows 0.20, writer")):
@@ -1872,13 +1874,13 @@ def tab_t10() -> None:
              cell(lambda key=key: count(g("TRAILER", key)), "VI-M9-03"), cell(lambda key=key: count(g("DHT", key)), "VI-M9-03")]
         body.append(" & ".join(c) + r" \\")
     body += [r"\bottomrule", r"\end{tabular}"]
-    tt = cell(lambda: "{mpf} a second JPEG (MPF: gain map, depth), {sef} a Samsung SEF trailer, {other} other data; median {median_kb}\\,kB. "
+    tt = cell(lambda: "{mpf} a second JPEG (MPF: gain map, depth), {sef} a Samsung trailer, {other} other data; median {median_kb}\\,kB. "
                       "In {past_eof} stego files the MPF index points past the end of the file".format(**{k: count(v) for k, v in trailer_table("VI-M9-03").items()}),
               "VI-M9-03")
-    notes = [r"Marker segments of each stego file compared with its cover's. Phone JPEG: the photo as the phone wrote it; "
-             r"writer: a cover written by \phasm{}'s writer. Trailer: data after the end-of-image marker. What the phones append there: " + tt + ". "
+    notes = [r"Marker segments of each stego file compared with its cover's. Camera JPEG: the photo as the camera wrote it; "
+             r"writer: a cover written by \phasm{}'s writer. Trailer: data after the end-of-image marker. What the cameras append there: " + tt + ". "
              r"A sign of rewriting, not of a message; disclosed, not fixed.",
-             r"$^{a}$The phone photos decoded, realigned and rewritten (side information from re-processed pixels)."]
+             r"$^{a}$The camera JPEGs decoded, realigned and rewritten (side information from re-processed pixels)."]
     write_tab("tab_t10c_filestructure.tex", body, notes)
 
 
@@ -1894,7 +1896,7 @@ def tab_t11() -> None:
          cell(lambda: s(J(g5, "VI-M7-06", "keyless", "phasm/p2000", "L1minusL2_share", "mean"), 4), "VI-M7-06"),
          cell(lambda: s(J(g5, "VI-M7-06", "keyless", "phasm/p2000", "zero_up_vs_down", "mean"), 4), "VI-M7-06")]
     body.append(" & ".join(c) + r" \\")
-    for arm, lab in (("rclamp", "rounded and clamped cost input"), ("round", "rounded cost input"),
+    for arm, lab in (("rclamp", "rounded and clipped cost input"), ("round", "rounded cost input"),
                      ("nomix", "one code width per layer"), ("nopair", "fixed pairing ($s = 0$)")):
         key = f"m7-{arm}-p2000-s42"
         c = [lab, cell(lambda arm=arm: f(reprice(f"{arm}/p2000", "ratio_to_ref_unr", "VI-M7-03")), "VI-M7-03"),
@@ -1938,7 +1940,7 @@ def tab_t11() -> None:
     l2 = cell(lambda: ", ".join(f"{pct(J('rj/m7_reprice.json', 'VI-M7-04', 'layer_split', c_, 'layer2_share'), 1)} ({ps.rate_label(c_)})"
                                 for c_ in ("p0200", "p2000", "p4000")), "VI-M7-04")
     notes = [r"Median paired ratio over " + n + r" random BOSSbase QF\,75 covers; the costs do not depend on $h$, so the ratios "
-             r"compare the coder only. Output at $h \neq 9$ is a measurement knob the shipped decoder cannot read. Last row: "
+             r"compare the coder only. Output at $h \neq 9$ is a measurement knob \phasm{}'s decoder cannot read. Last row: "
              + nmix + r" covers. Idle lane positions: " + idle + r" in " + rows_ + r" sweep encodes. Share of changes in the second "
              r"layer (every cover that carries the payload): " + l2 + "."]
     write_tab("tab_t11b_coder.tex", body, notes)

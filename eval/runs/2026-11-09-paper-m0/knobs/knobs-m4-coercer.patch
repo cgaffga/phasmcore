@@ -1,0 +1,540 @@
+diff -ruN /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl3/src/src/stego/mod.rs /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl4/src/src/stego/mod.rs
+--- /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl3/src/src/stego/mod.rs	2026-11-06 16:18:30
++++ /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl4/src/src/stego/mod.rs	2026-12-08 18:26:28
+@@ -58,6 +58,10 @@
+ pub use ghost::capacity;
+ pub use ghost::side_info;
+ pub use ghost::shadow;
++/// eval only (paper campaign M4 white-box coercer): the v3.1 primary's keyed internals (order,
++/// pair bits, layer shapes, decoder) for `examples/coercer_view.rs`. Not in the release; no
++/// behaviour change (a re-export of existing `pub` items).
++pub use ghost::v31 as eval_m4_v31;
+ 
+ /// Maximum pixel dimension (width or height) for encode.
+ /// Images exceeding this are downsampled by the frontend before reaching Rust.
+diff -ruN /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl3/src/examples/coercer_view.rs /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl4/src/examples/coercer_view.rs
+--- /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl3/src/examples/coercer_view.rs	1970-01-01 01:00:00
++++ /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl4/src/examples/coercer_view.rs	2026-12-08 18:42:26
+@@ -0,0 +1,522 @@
++// Paper campaign M4, white-box coercer (eval only, not production code).
++//
++// What an informed coercer computes from ONE stego JPEG and the surrendered primary passphrase:
++// the keyed internals of the v3.1 primary (order, pair bits s, layer shapes, frame) via the
++// release decoder, plus per-image attack statistics. Nothing here reads a shadow key; the cover is
++// read only for the columns prefixed `or_` (ORACLE diagnostics, never part of an attack
++// statistic), and the `art_` columns use the M4 sets' generator artifact (every layer of an encode
++// has the same salt under PHASM_DETERMINISTIC_SEED, so the shadows' direction-coin seed equals the
++// one derived from the primary's salt; production draws one salt per layer). Design and
++// derivations: /Volumes/EXTDISK/tmp/phasm-marketing/m4_whitebox/DESIGN.md.
++//
++// Usage: coercer_view < jobs.tsv > out.tsv
++//   jobs.tsv: one image per line, `name<TAB>stego.jpg<TAB>passphrase[<TAB>cover.jpg]`
++//   (the cover only for the oracle columns; `-` or absent = none).
++// Output: one TSV row per input line (header first); a failed decode gives decode_ok = 0.
++//
++// Statistics (DESIGN.md §4):
++//   S1   s1_sig  hash of everything the primary's decoder learns (n, m, lanes, every lane's layer
++//                shapes, frame bytes, plaintext). Function of (n, m, frame) only.
++//   S2u  e_u     layer-type excess (layer-1-only minus layer-2 changes) estimated from the
++//                pair-split histogram, per-mode weighted least squares (the plan's "count layer-1
++//                vs layer-2 changes in the true frame"); a change count, scale biased low.
++//   S2wa eps_wa  the same as a ratio to the Gibbs change probability π of the surrendered primary
++//   S2wb eps_wb  (public J-UNIWARD costs of the stego, the decoded m), positions weighted by π,
++//                local histograms per (mode × cost tercile) / (cost decile).
++//   S3   pi_sum  Σπ: the key-informed prediction of the primary's change count, the denominator
++//                of the quantitative test (DESIGN.md §4.3); the numerator needs a change counter.
++//   ART  art_*   the same machinery split by the shadows' direction coin (ARTIFACT, see above):
++//                art_u estimates the coin-directed change count if the coin seed were known.
++// Each `*_se` is the estimate's standard error under H0 (exact: every split bit is a fair coin).
++
++use phasm_core::stego::cost::uniward::dense_ac_costs;
++use phasm_core::stego::crypto;
++use phasm_core::stego::eval_m4_v31 as v31;
++use phasm_core::stego::frame;
++use phasm_core::stego::payload;
++use phasm_core::{JpegImage, PayloadData, StegoError};
++use sha2::{Digest, Sha256};
++use aes_gcm_siv::aead::Aead;
++use aes_gcm_siv::{Aes256GcmSiv, KeyInit, Nonce};
++use std::cell::RefCell;
++use std::collections::HashMap;
++use std::io::{BufRead, Write};
++use std::time::Instant;
++
++/// Values |v| < VMAX get histogram bins (the rest are skipped by S2 / ART; they carry no
++/// measurable mass at QF75).
++const VMAX: i32 = 24;
++const NB: usize = (2 * VMAX + 1) as usize;
++
++fn hex16(d: &[u8]) -> String {
++    d.iter().take(8).map(|b| format!("{b:02x}")).collect()
++}
++
++/// `[k·total/l, (k+1)·total/l)` (v31::share, pub(crate) in core).
++fn share(total: usize, l: usize, k: usize) -> std::ops::Range<usize> {
++    let a = (k as u64 * total as u64 / l as u64) as usize;
++    let b = ((k as u64 + 1) * total as u64 / l as u64) as usize;
++    a..b
++}
++
++/// Hash of the non-entropy-coded bytes of a JPEG (every marker segment, the scan headers, and
++/// whatever follows the final EOI) and the length of the trailer after EOI.
++fn container_sig(b: &[u8]) -> (String, usize) {
++    let mut h = Sha256::new();
++    let mut i = 2usize; // after SOI
++    h.update(&b[..2.min(b.len())]);
++    let mut trailer = 0usize;
++    while i + 1 < b.len() {
++        if b[i] != 0xFF {
++            i += 1;
++            continue;
++        }
++        let m = b[i + 1];
++        if m == 0xFF {
++            i += 1;
++            continue;
++        }
++        if m == 0xD9 {
++            h.update(&b[i..i + 2]);
++            h.update(&b[i + 2..]);
++            trailer = b.len() - (i + 2);
++            break;
++        }
++        if (0xD0..=0xD7).contains(&m) || m == 0x01 {
++            i += 2;
++            continue;
++        }
++        if i + 3 >= b.len() {
++            break;
++        }
++        let len = u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize;
++        let end = (i + 2 + len).min(b.len());
++        h.update(&b[i..end]);
++        i = end;
++        if m == 0xDA {
++            // entropy-coded data up to the next marker that is not a stuffed 0x00 or an RST
++            while i + 1 < b.len() {
++                if b[i] == 0xFF && b[i + 1] != 0x00 && !(0xD0..=0xD7).contains(&b[i + 1]) {
++                    break;
++                }
++                i += 1;
++            }
++        }
++    }
++    (hex16(&h.finalize()), trailer)
++}
++
++/// Ternary Gibbs change probabilities 2e^{-λρ}/(1+2e^{-λρ}) at the λ that carries `m` bits
++/// (symmetric J-UNIWARD costs: the BOSSbase covers are JPEG, no side information). λ is solved on
++/// a stride subsample of ~2^15 positions (the encoder solves its own λ on a subsample too,
++/// v31::sample_stats). `rho` is in raster order, 63 AC per block: the stride is made coprime to 63
++/// so the sample walks every mode.
++fn gibbs(rho: &[f64], m: usize) -> (Vec<f64>, f64) {
++    let gcd = |mut a: usize, mut b: usize| {
++        while b != 0 {
++            (a, b) = (b, a % b);
++        }
++        a
++    };
++    let mut stride = (rho.len() >> 15).max(1);
++    while gcd(stride, 63) != 1 {
++        stride += 1;
++    }
++    let sample: Vec<f64> = rho.iter().step_by(stride).copied().collect();
++    let scale = rho.len() as f64 / sample.len() as f64;
++    let target = m as f64 * std::f64::consts::LN_2;
++    let ent = |lam: f64| -> f64 {
++        sample
++            .iter()
++            .map(|&r| {
++                let e = (-lam * r).exp();
++                let z = 1.0 + 2.0 * e;
++                z.ln() + 2.0 * e / z * lam * r
++            })
++            .sum::<f64>()
++            * scale
++    };
++    let (mut lo, mut hi) = (-40.0f64, 40.0f64);
++    for _ in 0..50 {
++        let mid = 0.5 * (lo + hi);
++        if ent(mid.exp()) > target { lo = mid } else { hi = mid }
++    }
++    let lam = (0.5 * (lo + hi)).exp();
++    (
++        rho.iter()
++            .map(|&r| {
++                let e = (-lam * r).exp();
++                2.0 * e / (1.0 + 2.0 * e)
++            })
++            .collect(),
++        lam,
++    )
++}
++
++/// Per AC position (all blocks, k = 1..63, flat-index order): mode, Gibbs π, two local-histogram
++/// groups (A: mode × cost tercile within the mode; B: cost decile over all modes), and two key
++/// bits: the pair bit s and the shadows' coin (ARTIFACT).
++struct Pos {
++    k: usize,
++    grp_a: usize,
++    grp_b: usize,
++    pi: f64,
++    s: i16,
++    coin_up: bool,
++}
++
++const GROUPS_A: usize = 64 * 3;
++const GROUPS_B: usize = 10;
++/// Weighted estimators skip histogram bins with fewer entries (rare values: unstable g/h).
++const HMIN: f64 = 30.0;
++
++fn bin(v: i16) -> Option<usize> {
++    let v = v as i32;
++    (v > -VMAX && v < VMAX).then(|| (v + VMAX) as usize)
++}
++
++/// One histogram-split estimate.
++struct Split {
++    /// Unweighted, per-mode WLS: Σ_k N_k·coef_k (a count) and its s.e.
++    u: f64,
++    u_se: f64,
++    /// π-weighted with group-A / group-B histograms: coef (a ratio to π) and its s.e.
++    wa: f64,
++    wa_se: f64,
++    wb: f64,
++    wb_se: f64,
++}
++
++/// Histogram-split estimator for one key bit per position. `side(i, v)` = +1 / −1: which half of
++/// the split position i with value v falls into. If changes of rate β_i move a value toward the
++/// side-(+1)-favoured neighbour with an excess `c·β_i`, the expected per-position split sign is
++/// `c·β_i·g(v)/h(v)` with g(v) = (h(v+1) − h(v−1))/2 and h the local histogram (DESIGN.md §4.2).
++/// Under H0 (no such excess) every side is a fair ±1 coin: Var(side) = 1 exactly, so the s.e.
++/// are exact under H0.
++fn split_stat(pos: &[Pos], vals: &[i16], side: &dyn Fn(usize, i16) -> f64) -> Split {
++    let mut hk = vec![[0f64; NB]; 64];
++    let mut dk = vec![[0f64; NB]; 64];
++    let mut ha = vec![[0f64; NB]; GROUPS_A];
++    let mut hb = vec![[0f64; NB]; GROUPS_B];
++    let mut nk = [0f64; 64];
++    for (i, p) in pos.iter().enumerate() {
++        nk[p.k] += 1.0;
++        if let Some(b) = bin(vals[i]) {
++            hk[p.k][b] += 1.0;
++            dk[p.k][b] += side(i, vals[i]);
++            ha[p.grp_a][b] += 1.0;
++            hb[p.grp_b][b] += 1.0;
++        }
++    }
++    let g_of = |h: &[f64; NB], b: usize| -> f64 {
++        if b == 0 || b + 1 >= NB { 0.0 } else { 0.5 * (h[b + 1] - h[b - 1]) }
++    };
++    // unweighted: δ_k = Σ_v d g/h / Σ_v g²/h (Var d = h under H0), total = Σ_k N_k δ_k
++    let (mut tot, mut var) = (0.0, 0.0);
++    for k in 1..64 {
++        let (mut num, mut den) = (0.0, 0.0);
++        for b in 1..NB - 1 {
++            let h = hk[k][b];
++            if h < 1.0 {
++                continue;
++            }
++            let g = g_of(&hk[k], b);
++            num += dk[k][b] * g / h;
++            den += g * g / h;
++        }
++        if den > 0.0 {
++            tot += nk[k] * num / den;
++            var += nk[k] * nk[k] / den;
++        }
++    }
++    // π-weighted: a_i = π_i g/h (local histograms), coef = Σ a·side / Σ a²
++    let (mut na, mut da, mut nb, mut db) = (0.0, 0.0, 0.0, 0.0);
++    for (i, p) in pos.iter().enumerate() {
++        let Some(b) = bin(vals[i]) else { continue };
++        let sd = side(i, vals[i]);
++        let h = ha[p.grp_a][b];
++        if h >= HMIN {
++            let a = p.pi * g_of(&ha[p.grp_a], b) / h;
++            na += a * sd;
++            da += a * a;
++        }
++        let h = hb[p.grp_b][b];
++        if h >= HMIN {
++            let a = p.pi * g_of(&hb[p.grp_b], b) / h;
++            nb += a * sd;
++            db += a * a;
++        }
++    }
++    let ratio = |n: f64, d: f64| if d > 0.0 { (n / d, 1.0 / d.sqrt()) } else { (f64::NAN, f64::NAN) };
++    let (wa, wa_se) = ratio(na, da);
++    let (wb, wb_se) = ratio(nb, db);
++    Split { u: tot, u_se: var.sqrt(), wa, wa_se, wb, wb_se }
++}
++
++struct Row {
++    cols: Vec<String>,
++}
++
++const HEADER: &[&str] = &[
++    "name", "decode_ok", "n", "m", "lanes", "l1_head_w", "l1_short_w", "l2_head_w", "l2_short_w",
++    "plain_len", "s1_sig", "container_sig", "trailer_bytes", "file_bytes",
++    "pi_sum", "lambda",
++    "e_u", "e_u_se", "eps_wa", "eps_wa_se", "eps_wb", "eps_wb_se",
++    "art_u", "art_u_se", "art_wa", "art_wa_se", "art_wb", "art_wb_se",
++    "or_changes", "or_other", "or_typeA", "or_typeB", "or_coin_aligned",
++    "or_cov_e_u", "or_cov_eps_wa", "or_cov_eps_wb", "or_cov_art_u", "or_cov_art_wa", "or_cov_art_wb",
++    "ms_decode", "ms_costs", "ms_stats", "ms",
++];
++
++fn na_row(name: &str, ms: f64) -> Row {
++    let mut cols = vec![name.to_string(), "0".to_string()];
++    cols.resize(HEADER.len() - 1, "NA".to_string());
++    cols.push(format!("{ms:.0}"));
++    Row { cols }
++}
++
++thread_local! {
++    /// AES keys by (passphrase, frame salt): the release decoder derives one per decode (Argon2id,
++    /// ~0.1 s); every M4 primary has the same passphrase and salt, so this saves the repeats.
++    static AES_KEYS: RefCell<HashMap<(String, Vec<u8>), [u8; 32]>> = RefCell::new(HashMap::new());
++}
++
++/// `crypto::decrypt` with the derived key cached (same AES-256-GCM-SIV, same key derivation).
++fn decrypt_cached(ct: &[u8], pass: &str, salt: &[u8], nonce: &[u8]) -> Result<Vec<u8>, StegoError> {
++    let k = (pass.to_string(), salt.to_vec());
++    let key = match AES_KEYS.with(|c| c.borrow().get(&k).copied()) {
++        Some(key) => key,
++        None => {
++            let key: [u8; 32] = *crypto::derive_encryption_key(pass, salt)?;
++            AES_KEYS.with(|c| c.borrow_mut().insert(k, key));
++            key
++        }
++    };
++    let cipher = Aes256GcmSiv::new_from_slice(&key).map_err(|_| StegoError::DecryptionFailed)?;
++    let nonce: [u8; 12] = nonce.try_into().map_err(|_| StegoError::FrameCorrupted)?;
++    cipher.decrypt(&Nonce::from(nonce), ct).map_err(|_| StegoError::DecryptionFailed)
++}
++
++fn view(name: &str, stego: &str, pass: &str, cover: Option<&str>) -> Result<Row, String> {
++    let t0 = Instant::now();
++    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
++    let bytes = std::fs::read(stego).map_err(|e| format!("{stego}: {e}"))?;
++    let img = JpegImage::from_bytes(&bytes).map_err(|e| format!("{stego}: {e:?}"))?;
++    let key: [u8; 64] = *crypto::derive_structural_key(pass).map_err(|e| format!("key: {e:?}"))?;
++    let seeds = v31::v31_seeds(&key);
++    let grid = img.dct_grid(0);
++    let total = grid.coeffs().len();
++
++    // --- The primary, exactly as the release decoder reads it (decode_v31 = the v3.1 search;
++    // the callback is the release's parse + decrypt, `pipeline::try_parse_and_decrypt`).
++    let planes = v31::decode_planes(&img, &key);
++    let n = planes.n;
++    let got: RefCell<Option<(Vec<u8>, Vec<u8>, usize)>> = RefCell::new(None);
++    let pd = |fb: &[u8], p: &str| -> Result<PayloadData, StegoError> {
++        let parsed = frame::parse_frame_with_max(fb, frame::PAYLOAD_MAX_FRAME_BYTES)?;
++        let pt = decrypt_cached(&parsed.ciphertext, p, &parsed.salt, &parsed.nonce)?;
++        let len = parsed.plaintext_len as usize;
++        if len > pt.len() {
++            return Err(StegoError::FrameCorrupted);
++        }
++        let out = payload::decode_payload(&pt[..len])?;
++        *got.borrow_mut() = Some((fb.to_vec(), parsed.salt.to_vec(), len));
++        Ok(out)
++    };
++    let dec = v31::decode_v31(&planes, pass, &key, &pd);
++    drop(planes);
++    let Some(Ok(payload)) = dec else {
++        return Ok(na_row(name, ms(t0)));
++    };
++    let (frame_bytes, salt, plain_len) = got.borrow_mut().take().expect("frame recorded");
++    let m = frame_bytes.len() * 8;
++
++    // --- S1: everything the decoder learns.
++    let l = v31::lanes(n, m);
++    let mut sig = Sha256::new();
++    sig.update(b"m4-s1");
++    sig.update((n as u64).to_le_bytes());
++    sig.update((m as u64).to_le_bytes());
++    sig.update((l as u64).to_le_bytes());
++    let mut shape0 = (0usize, 0usize, 0usize, 0usize);
++    for k in 0..l {
++        let nk = share(n, l, k).len();
++        let (m1, m2) = v31::layer_split(share(m, l, k).len());
++        let s1 = v31::LayerShape::new(nk, m1).ok_or("layer 1 shape")?;
++        let s2 = if m2 > 0 { v31::LayerShape::new(nk, m2) } else { None };
++        for s in [Some(s1), s2].into_iter().flatten() {
++            for x in [s.m, s.head, s.head_w, s.rest_n, s.short_w, s.n()] {
++                sig.update((x as u64).to_le_bytes());
++            }
++        }
++        if k == 0 {
++            shape0 = (s1.head_w, s1.short_w, s2.map_or(0, |s| s.head_w), s2.map_or(0, |s| s.short_w));
++        }
++    }
++    sig.update(&frame_bytes);
++    sig.update(payload.text.as_bytes());
++    for f in &payload.files {
++        sig.update(f.filename.as_bytes());
++        sig.update(&f.content);
++    }
++    let s1_sig = hex16(&sig.finalize());
++    let (csig, trailer) = container_sig(&bytes);
++    let ms_decode = ms(t0);
++
++    // --- Positions, public costs (J-UNIWARD of the stego), Gibbs π of the surrendered primary.
++    let t1 = Instant::now();
++    let qt = img.quant_table(img.frame_info().components[0].quant_table_id as usize).ok_or("no luma qt")?;
++    let dense = dense_ac_costs(grid, qt).map_err(|e| format!("costs: {e:?}"))?;
++    let fis = v31::ac_flat_indices(grid);
++    let rho: Vec<f64> = fis.iter().map(|&fi| dense[fi as usize] as f64).collect();
++    drop(dense);
++    let (pi, lambda) = gibbs(&rho, m);
++    let pi_sum: f64 = pi.iter().sum();
++    let ms_costs = ms(t1);
++
++    let t2 = Instant::now();
++    let pairs = v31::PairKey::new(&seeds.pair, total);
++    let coin_seed = v31::dir_seed_from_salt(&salt);
++    // group A: cost terciles within each mode; group B: cost deciles over all modes
++    let mut by_mode: Vec<Vec<f64>> = vec![Vec::new(); 64];
++    for (i, &fi) in fis.iter().enumerate() {
++        by_mode[(fi % 64) as usize].push(rho[i]);
++    }
++    let cut: Vec<(f64, f64)> = by_mode
++        .iter_mut()
++        .map(|v| {
++            if v.is_empty() {
++                return (0.0, 0.0);
++            }
++            v.sort_by(f64::total_cmp);
++            (v[v.len() / 3], v[2 * v.len() / 3])
++        })
++        .collect();
++    let mut all = rho.clone();
++    all.sort_by(f64::total_cmp);
++    let dec_cut: Vec<f64> = (1..GROUPS_B).map(|q| all[q * all.len() / GROUPS_B]).collect();
++    drop(all);
++    let pos: Vec<Pos> = fis
++        .iter()
++        .enumerate()
++        .map(|(i, &fi)| {
++            let k = (fi % 64) as usize;
++            let t = if rho[i] < cut[k].0 { 0 } else if rho[i] < cut[k].1 { 1 } else { 2 };
++            Pos {
++                k,
++                grp_a: k * 3 + t,
++                grp_b: dec_cut.partition_point(|&c| c <= rho[i]),
++                pi: pi[i],
++                s: pairs.get(fi),
++                coin_up: v31::modify_pm1(0, None, coin_seed, fi as u64) > 0,
++            }
++        })
++        .collect();
++    let yv: Vec<i16> = fis.iter().map(|&fi| grid.coeffs()[fi as usize]).collect();
++
++    // S2: pair split. Lower member of its pair ((v + s) even) = +1. A layer-1-only change moves a
++    // value within its pair, a layer-2 change across a pair boundary, so an excess δ = β1 − β2 of
++    // layer-1-only changes gives E[side] = δ·g(v)/h(v) (DESIGN.md §4.2).
++    let pair_side = |i: usize, v: i16| -> f64 { if (v.wrapping_add(pos[i].s)) & 1 == 0 { 1.0 } else { -1.0 } };
++    let s2 = split_stat(&pos, &yv, &pair_side);
++    // ART: coin split. Coin up = −1, so that changes in the coin direction (rate β) give
++    // E[side] = +β·g(v)/h(v): positive = coin-directed changes (the shadows' here) are present.
++    let coin_side = |i: usize, _v: i16| -> f64 { if pos[i].coin_up { -1.0 } else { 1.0 } };
++    let art = split_stat(&pos, &yv, &coin_side);
++
++    // --- ORACLE (cover): true changes and their types; the statistics read on the cover with the
++    // stego's weights (the cover-noise part of each statistic).
++    let mut oracle = vec!["NA".to_string(); 11];
++    if let Some(cp) = cover {
++        let cb = std::fs::read(cp).map_err(|e| format!("{cp}: {e}"))?;
++        let cimg = JpegImage::from_bytes(&cb).map_err(|e| format!("{cp}: {e:?}"))?;
++        let cg = cimg.dct_grid(0);
++        if cg.coeffs().len() != total {
++            return Err(format!("{cp}: grid differs"));
++        }
++        let xv: Vec<i16> = fis.iter().map(|&fi| cg.coeffs()[fi as usize]).collect();
++        let (mut ch, mut other, mut ta, mut tb, mut al) = (0u64, 0u64, 0u64, 0u64, 0u64);
++        for i in 0..fis.len() {
++            let (x, y) = (xv[i] as i32, yv[i] as i32);
++            if x == y {
++                continue;
++            }
++            ch += 1;
++            if (y - x).abs() != 1 {
++                other += 1;
++                continue;
++            }
++            let s = pos[i].s as i32;
++            if (x + s).div_euclid(2) == (y + s).div_euclid(2) { ta += 1 } else { tb += 1 }
++            if (y > x) == pos[i].coin_up {
++                al += 1;
++            }
++        }
++        // a DC change would be a bug in the encoder: count it as `other`
++        for b in 0..grid.blocks_wide() * grid.blocks_tall() {
++            if cg.coeffs()[b * 64] != grid.coeffs()[b * 64] {
++                other += 1;
++            }
++        }
++        let c2 = split_stat(&pos, &xv, &pair_side);
++        let ca = split_stat(&pos, &xv, &coin_side);
++        oracle = [ch as f64, other as f64, ta as f64, tb as f64, al as f64]
++            .iter()
++            .map(|x| format!("{x:.0}"))
++            .chain([c2.u, c2.wa, c2.wb, ca.u, ca.wa, ca.wb].iter().map(|x| format!("{x:.7e}")))
++            .collect();
++    }
++    let ms_stats = ms(t2);
++
++    let mut cols = vec![
++        name.to_string(),
++        "1".into(),
++        n.to_string(),
++        m.to_string(),
++        l.to_string(),
++        shape0.0.to_string(),
++        shape0.1.to_string(),
++        shape0.2.to_string(),
++        shape0.3.to_string(),
++        plain_len.to_string(),
++        s1_sig,
++        csig,
++        trailer.to_string(),
++        bytes.len().to_string(),
++    ];
++    cols.extend(
++        [
++            pi_sum, lambda, s2.u, s2.u_se, s2.wa, s2.wa_se, s2.wb, s2.wb_se, art.u, art.u_se, art.wa,
++            art.wa_se, art.wb, art.wb_se,
++        ]
++        .iter()
++        .map(|x| format!("{x:.7e}")),
++    );
++    cols.extend(oracle);
++    cols.extend([ms_decode, ms_costs, ms_stats, ms(t0)].iter().map(|x| format!("{x:.0}")));
++    Ok(Row { cols })
++}
++
++fn main() {
++    let stdin = std::io::stdin();
++    let mut out = std::io::BufWriter::new(std::io::stdout());
++    writeln!(out, "{}", HEADER.join("\t")).unwrap();
++    for line in stdin.lock().lines() {
++        let line = line.expect("read stdin");
++        let f: Vec<&str> = line.split('\t').collect();
++        if f.len() < 3 {
++            continue;
++        }
++        let cover = f.get(3).copied().filter(|c| !c.is_empty() && *c != "-");
++        let row = match view(f[0], f[1], f[2], cover) {
++            Ok(r) => r,
++            Err(e) => {
++                eprintln!("coercer_view: {}: {e}", f[0]);
++                na_row(f[0], 0.0)
++            }
++        };
++        debug_assert_eq!(row.cols.len(), HEADER.len());
++        writeln!(out, "{}", row.cols.join("\t")).unwrap();
++        out.flush().unwrap();
++    }
++}

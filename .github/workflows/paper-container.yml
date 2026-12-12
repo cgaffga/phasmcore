@@ -1,0 +1,85 @@
+# Paper v3.1 reproduction container (artifact item R2): builds eval/Dockerfile on GitHub's
+# x86_64 runner and checks the image.
+#
+# The Dockerfile itself is the gate: it builds the phasm CLI with default features only
+# (cargo build --locked), refuses to finish if a video codec crate is linked, and runs the
+# paper pins (tests/paper_pins.rs) and tests/cross_platform.rs with and without `parallel`
+# before it installs the locked Python environment of eval/. A green build therefore means the
+# pinned values reproduce inside the container on this runner (native x86_64, so the kernels
+# that choose at run time may take their AVX paths here). The run step then checks the
+# installed tools: the CLI round-trips a message on a generated cover, and the evaluation
+# stack imports.
+#
+# The paper's datasets are not on the runner, so the byte-for-byte regeneration of the stego
+# sets is checked locally (eval/runs/2026-11-09-paper-m0/REPRODUCE.md); see the paper's App. C.
+#
+# Manual trigger, and on every paper tag.
+
+name: paper-container
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['paper-v*']
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    name: build and check eval/Dockerfile (linux/amd64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Free disk space (the image is several GB)
+        shell: bash
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      - name: Record the runner's CPU features
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -m
+          grep -m1 '^model name' /proc/cpuinfo || true
+          grep -m1 '^flags' /proc/cpuinfo | tr ' ' '\n' | grep -E '^(sse4_2|avx|avx2|avx512f)$' | sort -u | tr '\n' ' '
+          echo
+
+      - name: Build the image (runs the pin tests as its gate)
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -f eval/Dockerfile -t phasm-repro:ci . 2>&1 | tee build.log
+          docker image ls phasm-repro:ci
+
+      - name: Check the installed tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm phasm-repro:ci -c '
+            set -euo pipefail
+            phasm --version
+            python - <<PY
+          import numpy as np
+          from PIL import Image
+          rng = np.random.default_rng(2026)
+          Image.fromarray(rng.integers(0, 256, (512, 512), dtype=np.uint8)).save("/tmp/c.jpg", quality=75)
+          import torch, torchvision, scipy, xgboost, conseal, jpeglib
+          print("python stack ok: torch", torch.__version__, "conseal", getattr(conseal, "__version__", "?"))
+          PY
+            phasm encode --mode ghost -m "container check" -p ci-pass -o /tmp/s.jpg /tmp/c.jpg
+            out=$(phasm decode -p ci-pass --quiet /tmp/s.jpg)
+            test "$out" = "container check" && echo "CLI round trip ok"
+          '
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: paper-container-build-log
+          path: build.log

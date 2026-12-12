@@ -307,7 +307,7 @@ The 3-path approach also kicks off a wider thread: empirically documenting wheth
 
 ### JIN-pretrained EfficientNet — reviewer "why not JIN?" follow-up (2026-06-03)
 
-Patrick Bas's review asked why the complementary deep detector uses **vanilla ImageNet** pretraining rather than **JIN** (J-UNIWARD-ImageNet steganalysis pretraining; Butora, Yousfi & Fridrich, *"How to Pretrain for Steganalysis"*, IH&MMSec 2021) — the SOTA recipe, with the largest gains at the low payloads where Ghost operates. We built a JIN corpus (50k ImageNet → 256² grayscale QF75 covers + luminance J-UNIWARD @ U[0.4,0.6] bpnzAC stego), trained a JIN-pretrained EfficientNet-B0 at two scales, fine-tuned each on BOSSbase J-UNI@0.20 (40ep, matching the ImageNet-pretrained E15 baseline exactly — only the init differs), then re-ran the shadow-PE-vs-N curve.
+A reviewer asked why the complementary deep detector uses **vanilla ImageNet** pretraining rather than **JIN** (J-UNIWARD-ImageNet steganalysis pretraining; Butora, Yousfi & Fridrich, *"How to Pretrain for Steganalysis"*, IH&MMSec 2021) — the SOTA recipe, with the largest gains at the low payloads where Ghost operates. We built a JIN corpus (50k ImageNet → 256² grayscale QF75 covers + luminance J-UNIWARD @ U[0.4,0.6] bpnzAC stego), trained a JIN-pretrained EfficientNet-B0 at two scales, fine-tuned each on BOSSbase J-UNI@0.20 (40ep, matching the ImageNet-pretrained E15 baseline exactly — only the init differs), then re-ran the shadow-PE-vs-N curve.
 
 | stage | metric | Tier 1 tracer (20k/5ep) | **Tier 2 (50k/15ep)** |
 |---|---|---|---|

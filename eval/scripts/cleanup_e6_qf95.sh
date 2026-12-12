@@ -28,6 +28,6 @@ fi
 
 echo "After:"
 du -sh data/bossbase 2>/dev/null
-df -h /Users/cgaffga | tail -1
+df -h . | tail -1
 echo "=== E6 cleanup DONE $(date) ==="
 echo "7z preserved: $(ls -lh data/bossbase/BOSSbase_1.01.7z)"

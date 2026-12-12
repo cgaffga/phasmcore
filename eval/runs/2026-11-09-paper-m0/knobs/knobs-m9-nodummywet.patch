@@ -1,0 +1,108 @@
+diff -ruN /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl2/src/src/stego/ghost/v31.rs /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl3/src/src/stego/ghost/v31.rs
+--- /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl2/src/src/stego/ghost/v31.rs	2026-11-09 15:33:34
++++ /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl3/src/src/stego/ghost/v31.rs	2026-12-08 16:20:23
+@@ -332,6 +332,11 @@
+ /// decoder (no wire change). Other encoders may put content there; it is
+ /// left untouched as well.
+ pub fn dummy_block_wet(img: &JpegImage) -> Option<WetMask> {
++    // Eval knob (paper campaign M9a; not production code): PHASM_EVAL_NO_DUMMY_WET=1 drops the
++    // dummy-block mask (the encoder before fix list 2.10, e22f1c92), every other rule unchanged.
++    if std::env::var("PHASM_EVAL_NO_DUMMY_WET").is_ok_and(|v| v == "1") {
++        return None;
++    }
+     let grid = img.dct_grid(0);
+     let (bw, bt) = (grid.blocks_wide(), grid.blocks_tall());
+     let (rw, rt) = real_luma_blocks(img);
+diff -ruN /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl2/src/examples/dummy_count.rs /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl3/src/examples/dummy_count.rs
+--- /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl2/src/examples/dummy_count.rs	1970-01-01 01:00:00
++++ /Volumes/EXTDISK/tmp/phasm-marketing/campaign/abl3/src/examples/dummy_count.rs	2026-12-08 16:42:09
+@@ -0,0 +1,89 @@
++// Paper campaign M9a (eval only, not production code): the luma dummy blocks of JPEGs, read with
++// core's own parser (libjpeg / jpeglib drop them on read and write them with all AC zero).
++// Usage:
++//   dummy_count <file.jpg>...
++//     one TSV line per file: name, grid blocks wide/tall (MCU-padded), real blocks wide/tall,
++//     dummy blocks, dummy blocks with any non-zero AC, non-zero AC coefficients in dummy blocks,
++//     the sum of |AC| there.
++//   dummy_count --diff <cover dir> <stego.jpg>...
++//     one TSV line per stego file against <cover dir>/<same name>: name, dummy blocks, dummy
++//     coefficients (DC included) that differ from the cover, dummy blocks with any difference,
++//     non-zero dummy AC in the cover.
++
++use phasm_core::JpegImage;
++use std::path::Path;
++
++struct Dummy {
++    bw: usize,
++    bt: usize,
++    rw: usize,
++    rt: usize,
++    coeffs: Vec<(usize, Vec<i16>)>, // (block index, 64 coefficients) of every dummy block
++}
++
++fn dummies(path: &Path) -> Dummy {
++    let data = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
++    let img = JpegImage::from_bytes(&data).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
++    let fi = img.frame_info();
++    let grid = img.dct_grid(0);
++    let (bw, bt) = (grid.blocks_wide(), grid.blocks_tall());
++    let (rw, rt) = (fi.comp_blocks_wide(0), fi.comp_blocks_tall(0));
++    let mut coeffs = Vec::new();
++    for br in 0..bt {
++        for bc in 0..bw {
++            if br < rt && bc < rw {
++                continue;
++            }
++            let mut v = Vec::with_capacity(64);
++            for i in 0..8 {
++                for j in 0..8 {
++                    v.push(grid.get(br, bc, i, j));
++                }
++            }
++            coeffs.push((br * bw + bc, v));
++        }
++    }
++    Dummy { bw, bt, rw, rt, coeffs }
++}
++
++fn ac_nz(v: &[i16]) -> usize {
++    v[1..].iter().filter(|&&x| x != 0).count()
++}
++
++fn main() {
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    if args.first().map(String::as_str) == Some("--diff") {
++        let cdir = Path::new(&args[1]);
++        println!("name\tdummy_blocks\tdummy_changed\tdummy_blocks_changed\tcover_dummy_ac_nz");
++        for s in &args[2..] {
++            let sp = Path::new(s);
++            let c = dummies(&cdir.join(sp.file_name().unwrap()));
++            let d = dummies(sp);
++            assert_eq!((c.bw, c.bt, c.rw, c.rt), (d.bw, d.bt, d.rw, d.rt), "{s}: grids differ");
++            let (mut ch, mut blk) = (0usize, 0usize);
++            for ((_, a), (_, b)) in c.coeffs.iter().zip(&d.coeffs) {
++                let n = a.iter().zip(b).filter(|(x, y)| x != y).count();
++                ch += n;
++                blk += (n > 0) as usize;
++            }
++            let cnz: usize = c.coeffs.iter().map(|(_, v)| ac_nz(v)).sum();
++            let name = sp.file_stem().unwrap().to_string_lossy();
++            println!("{name}\t{}\t{ch}\t{blk}\t{cnz}", c.coeffs.len());
++        }
++        return;
++    }
++    println!("name\tbw\tbt\trw\trt\tdummy_blocks\tdummy_blocks_nz\tdummy_ac_nz\tdummy_ac_abs");
++    for arg in &args {
++        let path = Path::new(arg);
++        let d = dummies(path);
++        let (mut nblk_nz, mut nz, mut abs) = (0u64, 0u64, 0u64);
++        for (_, v) in &d.coeffs {
++            let k = ac_nz(v);
++            nz += k as u64;
++            nblk_nz += (k > 0) as u64;
++            abs += v[1..].iter().map(|x| x.unsigned_abs() as u64).sum::<u64>();
++        }
++        let name = path.file_stem().unwrap().to_string_lossy();
++        println!("{name}\t{}\t{}\t{}\t{}\t{}\t{nblk_nz}\t{nz}\t{abs}", d.bw, d.bt, d.rw, d.rt, d.coeffs.len());
++    }
++}

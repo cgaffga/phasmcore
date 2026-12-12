@@ -35,7 +35,7 @@ otherwise); while that file is missing, the panel shows a red "pending" note ins
 points, and the run lists it. Interim per-arm values are never drawn.
 
 Style (writing guide §12-14): drawn at final size (column 3.5 in, figure* 7.14 in), 8 pt text,
-Palatino through LaTeX (text.usetex with newpxtext + newpxmath, the paper's own fonts since
+Times through LaTeX (text.usetex with newtxtext + newtxmath, the paper's own fonts since
 2026-12-12; Type 1, no Type 3; needs `latex` on PATH, the TeX Live of the paper build is used when
 it is not), Wong palette with redundant markers / line styles, no titles inside plots. Labels are
 LaTeX: escape %, &, #, _ outside math.
@@ -73,7 +73,7 @@ if shutil.which("latex") is None:  # the paper build's TeX Live (EXTDISK)
     os.environ["PATH"] = "/Volumes/EXTDISK/Apps/texlive/2026/bin/universal-darwin" + os.pathsep + os.environ["PATH"]
 plt.rcParams.update({
     "pdf.fonttype": 42, "ps.fonttype": 42,
-    "text.usetex": True, "text.latex.preamble": r"\usepackage{newpxtext,newpxmath}",
+    "text.usetex": True, "text.latex.preamble": r"\usepackage{newtxtext,newtxmath}",
     "font.family": "serif",
     "font.size": 8, "axes.labelsize": 8, "axes.titlesize": 8, "legend.fontsize": 7,
     "xtick.labelsize": 7, "ytick.labelsize": 7, "axes.linewidth": 0.6,
@@ -93,7 +93,7 @@ ALT: dict[str, str] = {}
 
 
 def save(fig, name: str, alt: str) -> None:
-    fig.savefig(OUT / f"{name}.pdf")
+    fig.savefig(OUT / f"{name}.pdf", metadata={"CreationDate": None})  # no timestamp: byte-stable reruns
     plt.close(fig)
     (OUT / f"{name}.alt.txt").write_text(alt.strip() + "\n")
     ALT[name] = alt
@@ -587,7 +587,7 @@ def fig_f7() -> bool:
 
 
 # =============================================================================================
-# F8: capacity on phone photos
+# F8: capacity on the camera JPEGs (the 600 smartphone photos, every 5th)
 # =============================================================================================
 def fig_f8() -> None:
     rows = ps.capacity_rows("VI-M6-11")
@@ -617,7 +617,7 @@ def fig_f8() -> None:
         mx = st.median(float(r["mp"]) for r in nat)
         my = st.median(float(r[fld]) for r in nat)
         ax.plot([mx], [my], color=c, marker="*", markersize=7, markeredgecolor="black", markeredgewidth=0.4, linestyle="none")
-        alt.append(f"phone JPEG as written, {lab}: {ps.count(my)} B at the median {mx:g} MP")
+        alt.append(f"camera JPEG as written, {lab}: {ps.count(my)} B at the median {mx:g} MP")
     ax.set_xscale("log")
     ax.set_yscale("log")
     ax.set_xlabel("image size (megapixels)")
@@ -630,15 +630,15 @@ def fig_f8() -> None:
     handles += [Line2D([], [], color="black", linestyle="-", label="cover from the writer"),
                 Line2D([], [], color="black", linestyle="--", marker="o", mfc="white", label="exact side information"),
                 Line2D([], [], color="white", marker="*", markeredgecolor="black", markersize=7, linestyle="none",
-                       label="phone JPEG as written")]
+                       label="camera JPEG as written")]
     ax.legend(handles=handles, loc="upper left", fontsize=6, ncol=2, columnspacing=0.8, handlelength=1.8)
     n_native = len(by[("native", "native")])
     n12 = len(by.get(("png", "12"), []))
     txt = (f"Log-log line chart of capacity in bytes (y axis) against image size in megapixels (x axis, 0.5 to 48) for "
-           f"{n_native} phone photos, medians per size. Colours mark the three policy bands: comfort green with circles, "
+           f"{n_native} camera JPEGs, medians per size. Colours mark the three policy bands: comfort green with circles, "
            "caution orange with squares, maximum vermilion with triangles. Solid lines with filled markers: the photo resized "
            "and written by Phasm's cover writer (JPEG input, plain embedding); dashed lines with open markers: the same pixels "
-           "given as the precover (exact side information). Stars: per-band medians of the photos' own JPEGs as the phone wrote them, at their median "
+           "given as the precover (exact side information). Stars: per-band medians of the photos' own JPEGs as the camera wrote them, at their median "
            f"size. The maximum grows linearly with the number of non-zero AC coefficients, comfort with its square root. "
            f"Fewer photos are large: {len(by.get(('jpeg', '24'), []))} reach 24 MP and {len(by.get(('jpeg', '48'), []))} reaches 48 MP. "
            f"At 12 MP the exact-SI medians use {n12} photos: {excluded} "
@@ -648,7 +648,7 @@ def fig_f8() -> None:
 
 
 # =============================================================================================
-# F9: phone photos, detection per band
+# F9: camera JPEGs (the 600 smartphone photos), detection per band
 # =============================================================================================
 BANDS = [("comfort", "comfort"), ("caution", "caution"), ("p0250", "0.025"), ("p0500", "0.05"), ("p1000", "0.10"), ("max", "max")]
 
@@ -658,7 +658,7 @@ def fig_f9() -> None:
     x = np.arange(len(BANDS))
     fig, ax = plt.subplots(figsize=(COL_W, 2.35))
     alt = []
-    for arm, c, m, ls, lab, off in (("A", WONG["vermilion"], "o", "-", "phone JPEG as written", -0.08),
+    for arm, c, m, ls, lab, off in (("A", WONG["vermilion"], "o", "-", "camera JPEG as written", -0.08),
                                     ("B", WONG["blue"], "s", "--", "side information from re-processed pixels", 0.08)):
         ys = [J(m6, "VI-M6-02", f"{arm}_{b}", "choice_auc") for b, _ in BANDS]
         cis = [J(m6, "VI-M6-02", f"{arm}_{b}", "choice_auc_ci95") for b, _ in BANDS]
@@ -672,18 +672,18 @@ def fig_f9() -> None:
     chance(ax)
     ax.set_xticks(x)
     ax.set_xticklabels([b for _, b in BANDS])
-    ax.set_xlabel("policy band or payload (bpnzAC for the fixed rates)")
+    ax.set_xlabel("payload: policy band or fixed rate (bpnzAC)")
     ax.set_ylabel("AUC")
     ax.set_ylim(0.48, 0.78)
     ax.grid(axis="y", linestyle="--", alpha=0.3, linewidth=0.4)
     ax.legend(loc="upper left", fontsize=5.8, handlelength=2.0)
     n = J(m6, "VI-M6-02", "A_comfort", "n_photos")
-    txt = (f"Line chart of detection AUC (y axis, 0.48 to 0.78) of a matched JIN-SRNet on {n} phone photos per policy band "
-           "(x axis: comfort, caution, 0.025, 0.05, 0.10 and the maximum). Vermilion circles, solid line: the photo's JPEG as "
-           "the phone wrote it, plain embedding (maximum nzAC/5); blue squares, dashed line: the photo decoded, realigned and "
+    txt = (f"Line chart of detection AUC (y axis, 0.48 to 0.78) of a matched JIN-SRNet on {n} camera JPEGs per payload "
+           "(x axis: the comfort and caution bands, 0.025, 0.05 and 0.10 bits per non-zero AC coefficient, and the maximum). Vermilion circles, solid line: the photo's JPEG as "
+           "the camera wrote it, plain embedding (maximum nzAC/5); blue squares, dashed line: the photo decoded, realigned and "
            "rewritten, embedded with side information from those pixels (maximum nzAC/4). Filled markers with 95 % bootstrap "
            "intervals: AUC per photo (tile scores pooled); open markers on dotted lines: AUC per tile. A black dotted line "
-           "marks chance. Source-matched, payload-mismatched, luminance only, one seed per fold: a lower bound. " + " ".join(alt) + ".")
+           "marks chance. Source-matched, payload-mismatched, luminance only, one seed per fold: a lower bound. " + "; ".join(alt) + ".")
     save(fig, "fig_f9_photo_auc", txt)
 
 

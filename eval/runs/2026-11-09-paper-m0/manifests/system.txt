@@ -1,0 +1,10 @@
+captured: 2026-11-26 16:25 WET
+ProductName:  macOS
+ProductVersion:  27.2.1
+BuildVersion:  26B131
+Apple M3 Max 51539607552 16
+python: Python 3.12.11
+torch 2.11.0 mps True
+PIL libjpeg_turbo 3.1.1
+rustc (P1, ablation and M2 builds): 1.99.1 (58cf8f9c3 2026-10-13), from the v0.6.0 rust-toolchain.toml (README "P1")
+Deep-Steganalysis (SRNet model code): https://github.com/albblgb/Deep-Steganalysis.git 1a5b8f88ce3c928e44ca22ad66010d23cd4a1262

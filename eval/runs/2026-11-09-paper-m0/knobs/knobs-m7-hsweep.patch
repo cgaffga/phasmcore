@@ -1,0 +1,128 @@
+# Paper campaign M7 eval knobs (scratch build only, not production code), 2026-12-10.
+# Applied on top of the abl3 tree (v0.6.0 + knobs-v0.6.0 + knobs-m2-guard + knobs-m9-nodummywet),
+# copied to campaign/abl5/src (apply: cd <tree>/src && patch -p2 < knobs-m7-hsweep.patch); built with
+#   CARGO_TARGET_DIR=campaign/abl5/target cargo build --release -p phasm-cli --locked --offline -j 2
+#   (and --example cost_dump). phasm sha256 8faf5ce7ca1d5177eca6f38cf708c6d4ab006354693ca1bd26e6763ca6694b1e,
+#   cost_dump 5dd0329b98988a9073f4c16d6d6cfc4e50d0c8bb9672049d7abc56356a910a46.
+# - PHASM_EVAL_STC_H=<h> (1..=12): the encoder's STC constraint height (h-sweep; the decoder reads 9).
+# - v3stats line (PHASM_GHOST_V3_STATS): adds h=, idle1=, idle2= (lane positions no code block
+#   covers per layer, v31::eval_idle_positions; 0 by construction for the release).
+# - examples/cost_dump: core's dense Ghost cost map per JPEG (cost cross-check).
+# Without the env var the output is byte-identical to P1 (30 encodes; with PHASM_EVAL_STC_H=9, 1,200).
+diff -ruN abl3/src/examples/cost_dump.rs abl5/src/examples/cost_dump.rs
+--- abl3/src/examples/cost_dump.rs	1970-01-01 01:00:00
++++ abl5/src/examples/cost_dump.rs	2026-12-10 16:29:24
+@@ -0,0 +1,34 @@
++// Paper campaign M7 cost cross-check (eval only, not production code): core's own Ghost cost map
++// (`stego::cost::uniward::dense_ac_costs`, the costs the v3.1 encoder plans with; for a plain JPEG
++// rho+ = rho- = rho, +inf at |c| >= COEFF_MAX) of each JPEG's luma, written as raw little-endian
++// f32 in core's grid layout: block-raster, 64 per block in natural (row-major) order, DC = +inf.
++// Usage:
++//   cost_dump <out dir> <file.jpg>...
++//     writes <out dir>/<stem>.f32 and prints one line per file: name, blocks wide, blocks tall.
++
++use phasm_core::JpegImage;
++use std::io::Write;
++use std::path::Path;
++
++fn main() {
++    let args: Vec<String> = std::env::args().skip(1).collect();
++    assert!(args.len() >= 2, "usage: cost_dump <out dir> <file.jpg>...");
++    let out = Path::new(&args[0]);
++    std::fs::create_dir_all(out).unwrap();
++    for p in &args[1..] {
++        let path = Path::new(p);
++        let data = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
++        let img = JpegImage::from_bytes(&data).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
++        let qid = img.frame_info().components[0].quant_table_id as usize;
++        let qt = img.quant_table(qid).expect("luma quant table");
++        let grid = img.dct_grid(0);
++        let rho = phasm_core::stego::cost::uniward::dense_ac_costs(grid, qt).expect("costs");
++        let mut bytes = Vec::with_capacity(rho.len() * 4);
++        for r in &rho {
++            bytes.extend_from_slice(&r.to_le_bytes());
++        }
++        let stem = path.file_stem().unwrap().to_string_lossy();
++        std::fs::File::create(out.join(format!("{stem}.f32"))).unwrap().write_all(&bytes).unwrap();
++        println!("{stem}\t{}\t{}", grid.blocks_wide(), grid.blocks_tall());
++    }
++}
+diff -ruN abl3/src/src/stego/ghost/pipeline.rs abl5/src/src/stego/ghost/pipeline.rs
+--- abl3/src/src/stego/ghost/pipeline.rs	2026-11-06 16:18:30
++++ abl5/src/src/stego/ghost/pipeline.rs	2026-12-10 16:28:58
+@@ -352,7 +352,9 @@
+ fn encode_opts(mode: ModeId, img: &JpegImage, m_bits: usize) -> (v31::EncodeOpts, GhostRung) {
+     let fi = img.frame_info();
+     let n_ac = v31::ac_count(img.dct_grid(0));
+-    let h = v31::V31_STC_H;
++    // Eval knob (paper campaign M7 h-sweep; scratch build only, not production code):
++    // PHASM_EVAL_STC_H, see `v31::eval_stc_h`. Unset = V31_STC_H.
++    let h = v31::eval_stc_h();
+     let plan = memory::ghost_lane_plan(mode, fi.width as u32, fi.height as u32, n_ac, m_bits, h);
+     let opts = v31::EncodeOpts {
+         h,
+@@ -384,10 +386,13 @@
+ 
+ fn print_stats(stats: &v31::V31Stats) {
+     if std::env::var_os("PHASM_GHOST_V3_STATS").is_some() {
++        // Eval (paper campaign M7; scratch build only): the STC height used and the lane
++        // positions no code block covers per layer (`v31::eval_idle_positions`, must be 0).
++        let (idle1, idle2) = v31::eval_idle_positions(stats.n, stats.m, stats.lanes);
+         eprintln!(
+-            "v3stats v31 n={} m={} lanes={} m2={} w1={} w2={} changes={} changes2={} distortion={:.1} bound={:.1}",
++            "v3stats v31 n={} m={} lanes={} m2={} w1={} w2={} changes={} changes2={} distortion={:.1} bound={:.1} h={} idle1={} idle2={}",
+             stats.n, stats.m, stats.lanes, stats.m2, stats.w1, stats.w2, stats.changes, stats.changes2, stats.distortion,
+-            stats.bound_distortion
++            stats.bound_distortion, v31::eval_stc_h(), idle1, idle2
+         );
+     }
+ }
+diff -ruN abl3/src/src/stego/ghost/v31.rs abl5/src/src/stego/ghost/v31.rs
+--- abl3/src/src/stego/ghost/v31.rs	2026-12-08 16:20:23
++++ abl5/src/src/stego/ghost/v31.rs	2026-12-10 16:29:07
+@@ -266,6 +266,45 @@
+ pub(crate) fn exp_knob(_name: &str) -> Option<String> {
+     None
+ }
++/// Eval knob (paper campaign M7 h-sweep; NOT production code, encoder only):
++/// `PHASM_EVAL_STC_H=<h>` (1..=12) plans the primary's layers with STC
++/// constraint height `h`. The decoder reads [`V31_STC_H`], so only h = 9
++/// output decodes: distortion / change measurement only. Unset = 9.
++#[cfg(not(target_arch = "wasm32"))]
++pub fn eval_stc_h() -> usize {
++    static K: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
++    *K.get_or_init(|| match std::env::var("PHASM_EVAL_STC_H") {
++        Ok(v) => {
++            let h: usize = v.trim().parse().expect("PHASM_EVAL_STC_H: an integer");
++            assert!((1..=trellis::MAX_H).contains(&h), "PHASM_EVAL_STC_H: 1..={}", trellis::MAX_H);
++            h
++        }
++        Err(_) => V31_STC_H,
++    })
++}
++#[cfg(target_arch = "wasm32")]
++pub fn eval_stc_h() -> usize {
++    V31_STC_H
++}
++
++/// Eval (paper campaign M7 idle-position check; NOT production code): the
++/// lane positions that no block of a layer's code covers (the trellis never
++/// walks them), summed over the `l` lanes of an `n`-position, `m`-bit frame:
++/// `(layer 1, layer 2)`. The same geometry `plan_lane` uses ([`LaneGeom`]).
++pub fn eval_idle_positions(n: usize, m: usize, l: usize) -> (usize, usize) {
++    let mut idle = (0usize, 0usize);
++    for k in 0..l.max(1) {
++        let nk = share(n, l.max(1), k).len();
++        if let Ok(g) = LaneGeom::new(nk, share(m, l.max(1), k).len()) {
++            idle.0 += nk - g.n1();
++            if g.m2 > 0 {
++                idle.1 += nk - g.n2();
++            }
++        }
++    }
++    idle
++}
++
+ /// `PHASM_V31_NOPAIR` (cached; hot path).
+ #[inline]
+ fn exp_nopair() -> bool {

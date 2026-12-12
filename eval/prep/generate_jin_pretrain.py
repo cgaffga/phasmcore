@@ -4,8 +4,8 @@ JIN recipe (Butora, Yousfi & Fridrich, "How to Pretrain for Steganalysis",
 IH&MMSec 2021): pretrain a CNN on a binary cover/stego task where natural-image
 JPEGs are embedded with *luminance* J-UNIWARD at a random payload drawn uniformly
 from [0.4, 0.6] bpnzAC. A JIN-pretrained EfficientNet is a stronger JPEG-steganalysis
-detector than the plain-ImageNet-pretrained one — this addresses Patrick Bas's
-"why not JIN?" review note on the §6.3 shadow detector.
+detector than the plain-ImageNet-pretrained one — this addresses a reviewer's
+"why not JIN?" note on the §6.3 shadow detector.
 
 Covers: ImageNet-1k val JPEGs -> grayscale, center-cropped to 256x256, re-encoded
 at QF75 so the *pretraining domain matches the BOSSbase QF75 shadow downstream*
