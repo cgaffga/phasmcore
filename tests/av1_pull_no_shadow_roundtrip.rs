@@ -383,10 +383,13 @@ fn pull_no_shadow_progress_tracks_work() {
 /// SHA-256 and length of the stego stream [`pull_no_shadow_aligned_output_is_unchanged`]
 /// encodes, captured 2026-10-24 before the Pass-2 rebuild (option 3) landed.
 // Re-recorded 2026-10-26, AV1 v2: end-set H-hat (stc::hhat::generate_hhat_end_set).
+// Re-recorded 2026-12-17: stale since a55d9626 (2026-10-30), which signals the
+// source's colour in the sequence header (+3 bytes per sequence header x 3
+// GOPs = the +9 bytes); unchanged by the 2026-12-16 fork rebases and Rust 1.100.
 #[cfg(target_arch = "aarch64")]
-const GOLDEN_256X144: &str = "4088dec9ea2708ec47da8e16292da6f76be0970e032dd046f0643b79db8ac8e9";
+const GOLDEN_256X144: &str = "7372903dd6513870ad5f578e26f048fddc8aa1b6a933390ba720e4114509efff";
 #[cfg(target_arch = "aarch64")]
-const GOLDEN_256X144_LEN: usize = 95_836;
+const GOLDEN_256X144_LEN: usize = 95_845;
 
 /// At a frame size whose width and height are multiples of 8, the encode's
 /// stego output stays byte-identical across the Pass-2 rebuild: rebuilding a

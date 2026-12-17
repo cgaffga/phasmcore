@@ -44,8 +44,8 @@ clap = { version = "4", features = ["derive"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "tiff", "gif"] }
 # ICC profile parsing + conversion to sRGB for the cover pixels (src/color.rs).
 # Already in the build: the `image` crate links the same version.
-moxcms = "0.8"
-indicatif = "0.17"
+moxcms = "0.9"
+indicatif = "0.18"
 rpassword = "7"
 # Optional, video-only: mmap the decoded YUV temp file in the non-shadow
 # OH264 encode so a long clip's decoded YUV is evictable page cache, not a

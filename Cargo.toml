@@ -152,7 +152,7 @@ core-aom-sys = { path = "aom-sys", optional = true }
 # 2026-10-24), and at AVX512 / AVX512ICL under Intel SDE as Ice Lake (run
 # 40119030909).
 # `threading`: without it rav1e's tile-level parallelism runs sequentially.
-phasm-rav1e = { package = "rav1e", version = "=0.8.0", optional = true, default-features = false, features = ["asm", "threading"] }
+phasm-rav1e = { package = "rav1e", version = "=0.8.1", optional = true, default-features = false, features = ["asm", "threading"] }
 
 # Dev-only deps. Used by the M1 memory-audit harness
 # (core/tests/perf_memory_audit.rs) to synthesize JPEG fixtures at

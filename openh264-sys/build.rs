@@ -680,6 +680,14 @@ fn main() {
             // bfull6_clean_producer_isolated_from_registered_session (flip handler
             // fires 0× on the producer). CI green (ubuntu+macos). Fork HEAD.
             "8a71e46c7216f854f9fc66dd44463836a7cd5ad4",
+            // 2026-12-16: phasm-2.7.0 — the same 87 phasm commits rebased onto
+            // upstream v2.7.0 (was v2.6.0), three trivial conflicts in
+            // svc_encode_mb.cpp (pfSetMemZeroSize8 -> memset). The older SHAs
+            // stay in the list so the paper tag (paper-v3.1) still builds.
+            "b85e141f70819b3c156dc4cc610b527cf920576c",
+            // 2026-12-17: CI trigger moved from the frozen phasm-stego to the
+            // phasm version branches (only .github/ differs from b85e141f).
+            "0170064e8e119cafa01a7e47c9a07470c44ef885",
         ];
         let head_output = Command::new("git")
             .arg("-C")
@@ -961,12 +969,12 @@ fn generate_meson_cross_file(out_dir: &std::path::Path) -> Option<PathBuf> {
 ///
 /// Uses `clang -target <triple>` for the deployment-target encoding,
 /// which avoids the `-mios-version-min` vs `-mios-simulator-version-min`
-/// split (clang derives both from the `-target` triple). Min iOS = 15.0
-/// (covers iPhone 6s+ from 2015; matches typical phasm-ios deployment
-/// target).
+/// split (clang derives both from the `-target` triple). Min iOS = 17.0,
+/// the app's deployment target (ios/project.yml; aom-sys IOS_DEPLOYMENT,
+/// ios-bridge*/build-ios.sh IPHONEOS_DEPLOYMENT_TARGET).
 fn ios_cross(simulator: bool, arch: &str, cpu_family: &str) -> String {
     let sdk = if simulator { "iphonesimulator" } else { "iphoneos" };
-    let min_ver = "15.0";
+    let min_ver = "17.0";
     let suffix = if simulator { "-simulator" } else { "" };
     let triple = format!("{arch}-apple-ios{min_ver}{suffix}");
     format!(

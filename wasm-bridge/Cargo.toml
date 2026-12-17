@@ -22,7 +22,7 @@ js-sys = "0.3"
 # RustCrypto crates (aead 0.6 / crypto-common 0.2); on wasm32 it needs its
 # wasm_js backend.
 getrandom = { version = "0.4", features = ["wasm_js"] }
-sha2 = "0.10"
+sha2 = "0.11"
 
 [features]
 # Node test builds only (byte-identity against native, kernel benches);

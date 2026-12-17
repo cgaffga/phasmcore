@@ -145,6 +145,10 @@ fn main() {
             // leave a stale sym_hook rerouting every msac decode. Same
             // branch; pinned by default_settings_clears_phasm_hooks.
             "acadfd78b7e066749696cb4f7012e049bc3450c2",
+            // 2026-12-16: phasm-1.5.5 — the same 12 phasm commits on upstream
+            // dav1d 1.5.5 (no conflicts; the phasm delta is line-identical).
+            // The older SHAs stay so the paper tag still builds.
+            "f2038f5844af2d456560b42bc002012db62bf2b9",
         ];
 
         // phasm-rav1e is not pinned by a list here. It is a `[patch]` of
@@ -377,12 +381,13 @@ fn generate_meson_cross_file(out_dir: &std::path::Path) -> Option<PathBuf> {
 ///
 /// Uses `clang -target <triple>` for the deployment-target encoding
 /// (clang derives -mios-version-min vs -mios-simulator-version-min
-/// from the triple). Min iOS = 15.0 to match phasm-ios deployment
-/// target. Mirrors openh264-sys's ios_cross() verbatim modulo file
-/// naming.
+/// from the triple). Min iOS = 17.0, the app's deployment target
+/// (ios/project.yml; aom-sys IOS_DEPLOYMENT, ios-bridge*/build-ios.sh
+/// IPHONEOS_DEPLOYMENT_TARGET). Mirrors openh264-sys's ios_cross()
+/// verbatim modulo file naming.
 fn ios_cross(simulator: bool, arch: &str, cpu_family: &str) -> String {
     let sdk = if simulator { "iphonesimulator" } else { "iphoneos" };
-    let min_ver = "15.0";
+    let min_ver = "17.0";
     let suffix = if simulator { "-simulator" } else { "" };
     let triple = format!("{arch}-apple-ios{min_ver}{suffix}");
     format!(

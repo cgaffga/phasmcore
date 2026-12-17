@@ -181,7 +181,7 @@ is never published to crates.io.
 `Cargo.toml` declares it as the crates.io package it forks:
 
 ```toml
-phasm-rav1e = { package = "rav1e", version = "=0.8.0", optional = true, default-features = false, features = ["asm", "threading"] }
+phasm-rav1e = { package = "rav1e", version = "=0.8.1", optional = true, default-features = false, features = ["asm", "threading"] }
 ```
 
 Cargo resolves every dependency in the manifest, optional ones included, to
@@ -197,7 +197,7 @@ line. Typed out, it is:
 
 ```bash
 cargo --config 'patch.crates-io.rav1e.git="https://github.com/cgaffga/phasm-rav1e"' \
-      --config 'patch.crates-io.rav1e.rev="5d17e129310bc0d8a80a6218fa1965e990755a5d"' \
+      --config 'patch.crates-io.rav1e.rev="3b6bafef2c6f22454a0cf6c14974ff9627714649"' \
       build --release -p phasm-cli --features h264-encoder,av1-encoder
 ```
 
@@ -210,7 +210,7 @@ for image-only builds too.
 script's defaults.
 
 **Without the patch** (plain `cargo build --features av1-encoder`), cargo
-compiles upstream rav1e 0.8.0 from crates.io. It has no stego hooks, so the
+compiles upstream rav1e 0.8.1 from crates.io. It has no stego hooks, so the
 build stops at a deliberate check of the fork's `phasm_stego` module:
 
 ```
@@ -222,7 +222,7 @@ error[E0432]: unresolved import `phasm_rav1e::phasm_stego`
 
 The same error appears if cargo prints `patch for rav1e … was not used in
 the crate graph`. That happens when the fork's version no longer matches the
-`=0.8.0` requirement, and cargo then falls back to upstream.
+`=0.8.1` requirement, and cargo then falls back to upstream.
 
 **Cargo.lock.** The repository has no lock file. A build with the patch
 records rav1e as a git source in your local `Cargo.lock`, and a build without
@@ -261,11 +261,11 @@ phasm-core cannot do this for you:
 phasm-core = { git = "https://github.com/cgaffga/phasmcore", tag = "vX.Y.Z", features = ["h264-encoder", "av1-encoder"] }
 
 [patch.crates-io]
-rav1e = { git = "https://github.com/cgaffga/phasm-rav1e", rev = "5d17e129310bc0d8a80a6218fa1965e990755a5d" }
+rav1e = { git = "https://github.com/cgaffga/phasm-rav1e", rev = "3b6bafef2c6f22454a0cf6c14974ff9627714649" }
 ```
 
 Take the `rev` from `PHASM_RAV1E_DEFAULT_REV` in `scripts/video-cargo.sh` of
-the phasmcore commit you depend on (it is `5d17e129310bc0d8a80a6218fa1965e990755a5d`
+the phasmcore commit you depend on (it is `3b6bafef2c6f22454a0cf6c14974ff9627714649`
 for this one). Without the patch, the build stops at the error shown in
 [The rav1e fork](#the-rav1e-fork).
 
@@ -284,7 +284,7 @@ manifest, so the patch goes on the command line:
 ```bash
 cargo install --git https://github.com/cgaffga/phasmcore phasm-cli --features h264-encoder,av1-encoder \
   --config 'patch.crates-io.rav1e.git="https://github.com/cgaffga/phasm-rav1e"' \
-  --config 'patch.crates-io.rav1e.rev="5d17e129310bc0d8a80a6218fa1965e990755a5d"'
+  --config 'patch.crates-io.rav1e.rev="3b6bafef2c6f22454a0cf6c14974ff9627714649"'
 ```
 
 ## Patents
@@ -328,7 +328,7 @@ needs the phasm rav1e fork"). cargo built upstream rav1e instead of the fork.
 Use `make build-video` / `scripts/video-cargo.sh`, or add the patch (see
 [The rav1e fork](#the-rav1e-fork)). If you did patch it, look for cargo's
 `patch … was not used in the crate graph` warning: the fork's version must
-match the `=0.8.0` in `Cargo.toml`.
+match the `=0.8.1` in `Cargo.toml`.
 
 **``failed to load source for dependency `rav1e` ``, or a failed fetch of
 `phasm-rav1e`.** The video build couldn't reach github.com, or the rev isn't

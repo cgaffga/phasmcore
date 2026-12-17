@@ -24,7 +24,7 @@
 // hooks), which phasm-core gets by patching the crates.io package `rav1e`
 // to github.com/cgaffga/phasm-rav1e at a pinned commit. Without the patch,
 // or when cargo drops it ("patch `rav1e` was not used", e.g. after the
-// fork's version moved off the `=0.8.0` that Cargo.toml requires), cargo
+// fork's version moved off the `=0.8.1` that Cargo.toml requires), cargo
 // silently compiles upstream rav1e from crates.io instead. This import of
 // the fork's marker module is then the error to read; its message is on
 // the line itself because rustc prints that line. See BUILDING.md,

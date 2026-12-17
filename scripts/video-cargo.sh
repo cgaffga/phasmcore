@@ -7,7 +7,7 @@
 # Everything after the script name is passed to cargo unchanged.
 #
 # Why: phasm-core declares its AV1 encoder dependency as the crates.io
-# package `rav1e` (`phasm-rav1e = { package = "rav1e", version = "=0.8.0" }`)
+# package `rav1e` (`phasm-rav1e = { package = "rav1e", version = "=0.8.1" }`)
 # so that an image-only build resolves from the registry index and fetches
 # nothing. The stego hooks live only in the fork, github.com/cgaffga/phasm-rav1e,
 # which is consumed from GitHub source and never published to crates.io. Video
@@ -35,7 +35,7 @@
 set -eu
 
 PHASM_RAV1E_DEFAULT_GIT="https://github.com/cgaffga/phasm-rav1e"
-PHASM_RAV1E_DEFAULT_REV="5d17e129310bc0d8a80a6218fa1965e990755a5d"
+PHASM_RAV1E_DEFAULT_REV="3b6bafef2c6f22454a0cf6c14974ff9627714649"
 
 git_url=${PHASM_RAV1E_GIT:-$PHASM_RAV1E_DEFAULT_GIT}
 rev=${PHASM_RAV1E_REV:-$PHASM_RAV1E_DEFAULT_REV}

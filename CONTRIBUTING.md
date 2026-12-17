@@ -139,7 +139,7 @@ your contribution targets:
 
 ## Development setup
 
-Toolchain: Rust 1.93.1, pinned in `rust-toolchain.toml` (rustup
+Toolchain: Rust 1.100.1, pinned in `rust-toolchain.toml` (rustup
 picks it up automatically).
 
 Feature matrix:

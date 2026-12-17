@@ -40,8 +40,12 @@ check() {  # check <label> <crate-dir-prefix> <stub-cfg>
     label=$1; crate=$2; cfg=$3
     # Newest build-script output for this crate under the profile dir
     # (host builds: target/<profile>, cross builds: target/<triple>/<profile>).
+    # cargo >= 1.100 lays build scripts out as build/<crate>/<hash>/run/stdout
+    # (older cargo: build/<crate>-<hash>/output); both are searched.
     newest=$(ls -t "$TARGET_DIR"/"$PROFILE"/build/"$crate"-*/output \
-                   "$TARGET_DIR"/*/"$PROFILE"/build/"$crate"-*/output 2>/dev/null | head -n 1)
+                   "$TARGET_DIR"/*/"$PROFILE"/build/"$crate"-*/output \
+                   "$TARGET_DIR"/"$PROFILE"/build/"$crate"/*/run/stdout \
+                   "$TARGET_DIR"/*/"$PROFILE"/build/"$crate"/*/run/stdout 2>/dev/null | head -n 1)
     if [ -z "$newest" ]; then
         echo "  FAIL  $label: $crate was not built under $TARGET_DIR/$PROFILE"
         STATUS=1
