@@ -1015,7 +1015,7 @@ checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
 
 [[package]]
 name = "phasm-cli"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "clap",
  "image",
@@ -1028,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "phasm-core"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "aes-gcm-siv",
  "argon2",
